@@ -25,9 +25,9 @@ def fetch_douban_wishes(user_id: str) -> List[BookIntent]:
     # 1. 网页想读流
     html_url = f"https://book.douban.com/people/{user_id}/wish"
     try:
-        req = urllib.request.Request(html_url, headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            soup = BeautifulSoup(resp.read().decode("utf-8"), "html.parser")
+        resp = requests.get(html_url, headers=HEADERS, timeout=15)
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
             for item in soup.select(".interest-list .subject-item"):
                 title_tag = item.select_one(".info h2 a")
                 if not title_tag:
@@ -45,9 +45,9 @@ def fetch_douban_wishes(user_id: str) -> List[BookIntent]:
     # 2. 官方 RSS 容灾流
     rss_url = f"https://www.douban.com/feed/people/{user_id}/interests"
     try:
-        req = urllib.request.Request(rss_url, headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            feed = feedparser.parse(resp.read())
+        resp = requests.get(rss_url, headers=HEADERS, timeout=15)
+        if resp.status_code == 200:
+            feed = feedparser.parse(resp.text)
             for entry in feed.entries:
                 raw_title = entry.get("title", "").strip()
                 if raw_title.startswith("想读"):
