@@ -154,6 +154,84 @@ class ZLibEngine:
                 pass
         return None
 
+def _extract_main_title(text: str) -> str:
+    """提取主书名（剥离括号宣传语与副标题），用于严格标题比对"""
+    if not text:
+        return ""
+    # 去掉括号内副标题/作者简介，如 (《小王子》作者...)、（共3册）、【精排】
+    s = re.sub(r"[\(（\[【][^\)）\]】]*[\)）\]】]", "", text)
+    # 去掉冒号/破折号后的副标题
+    s = re.split(r"[:：—–]", s, maxsplit=1)[0]
+    # 仅保留中英文与数字
+    s = re.sub(r"[^\w\u4e00-\u9fff]", "", s).lower()
+    return s
+
+
+def _normalize_author(text: str) -> str:
+    """去除国籍标签与标点，提取核心作者名"""
+    if not text:
+        return ""
+    s = re.sub(r"[\(（\[【][^\)）\]】]*[\)）\]】]", "", text)
+    s = re.sub(r"[^\w\u4e00-\u9fff]", "", s).lower()
+    return s
+
+
+def _select_best_zlib_card(cards, intent: BookIntent):
+    """从 Z-Library 搜索卡片中严格校验并选出最佳匹配的 EPUB 卡片，过滤蜜罐与无关书"""
+    target_main = _extract_main_title(intent.base_title or intent.clean_title)
+    target_author = _normalize_author(intent.author or "")
+    best_card = None
+    best_score = 0
+
+    for c in cards:
+        ext = (c.get("extension") or "").lower()
+        if ext != "epub":
+            continue
+
+        title_el = c.find("div", {"slot": "title"})
+        author_el = c.find("div", {"slot": "author"})
+        raw_title = (title_el.get_text(strip=True) if title_el else (c.get("title") or "")).strip()
+        raw_author = (author_el.get_text(strip=True) if author_el else "").strip()
+
+        if not raw_title:
+            continue
+        # 过滤 Z-Lib 无结果蜜罐占位卡片（书名与作者完全相同）
+        if raw_author and raw_title.lower() == raw_author.lower():
+            continue
+
+        card_main = _extract_main_title(raw_title)
+        if not card_main or not target_main:
+            continue
+
+        score = 0
+        if card_main == target_main:
+            score = 100
+        elif card_main.startswith(target_main) and len(card_main) <= len(target_main) + 6:
+            score = 75
+        elif len(card_main) >= 2 and target_main.startswith(card_main):
+            score = 65
+        else:
+            # 主标题不匹配（即使副标题里提到了也不采纳）
+            continue
+
+        # 作者加分校验
+        if target_author and raw_author:
+            card_author = _normalize_author(raw_author)
+            if card_author and (target_author in card_author or card_author in target_author):
+                score += 30
+            else:
+                # 英文姓氏匹配（如 Jane Austen -> austen）
+                parts = [p.lower() for p in re.findall(r"[A-Za-z]{3,}", intent.author or "")]
+                if parts and any(p in card_author for p in parts):
+                    score += 20
+
+        if score > best_score:
+            best_score = score
+            best_card = c
+
+    return best_card if best_score >= 65 else None
+
+
 def search_zlib(intent: BookIntent) -> Optional[str]:
     """通过 Z-Library 检索并流式校验下载 EPUB (支持多备份站点自动切换)"""
     if not Config.ZLIB_USER_ID or not Config.ZLIB_USER_KEY:
@@ -169,21 +247,28 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
     domains = ZLibEngine.get_domains()
     for domain_name in domains:
         domain = f"https://{domain_name}"
-        cards = []
+        selected_card = None
         domain_failed = False
+        domain_ok = False
         for q in queries:
             search_url = f"{domain}/s/{cffi_requests.utils.quote(q)}?extensions%5B0%5D=epub"
             print(f"[*] [Z-Lib ({domain_name})] 正在检索: {q} ...")
             try:
                 resp = ZLibEngine._get_page(search_url)
                 if resp and resp.status_code == 200:
+                    domain_ok = True
                     ZLibEngine.active_domain = domain_name
                     soup = BeautifulSoup(resp.text, "html.parser")
                     cards = soup.select("z-bookcard")
-                    if cards:
+                    selected_card = _select_best_zlib_card(cards, intent)
+                    if selected_card:
+                        title_el = selected_card.find("div", {"slot": "title"})
+                        matched_t = title_el.get_text(strip=True) if title_el else selected_card.get("href")
+                        print(f"[+] [Z-Lib ({domain_name})] 精准命中: {matched_t}")
                         break
-                elif resp and resp.status_code in (403, 502, 503, 504):
-                    print(f"[!] [Z-Lib] 站点 {domain_name} 响应码 {resp.status_code}，切换至备份站点...")
+                elif not resp or resp.status_code in (403, 502, 503, 504):
+                    code = resp.status_code if resp else "TIMEOUT"
+                    print(f"[!] [Z-Lib] 站点 {domain_name} 响应异常 ({code})，切换至备份站点...")
                     domain_failed = True
                     break
             except Exception as e:
@@ -191,10 +276,15 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
                 domain_failed = True
                 break
 
-        if domain_failed or not cards:
+        if domain_failed:
+            continue
+        if domain_ok and not selected_card:
+            # 站点正常响应但无精准匹配，避免在同库镜像上重复空跑
+            break
+        if not selected_card:
             continue
 
-        selected_href = next((c.get("href") for c in cards if c.get("extension", "").lower() == "epub"), cards[0].get("href"))
+        selected_href = selected_card.get("href")
         detail_url = f"{domain}{selected_href}"
         detail_resp = ZLibEngine._get_page(detail_url)
         if not detail_resp or detail_resp.status_code != 200:
@@ -217,24 +307,14 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
                 cookies=ZLibEngine.cookies,
                 proxies=ZLibEngine._get_proxies(),
                 impersonate="chrome120",
-                timeout=(45, 300),
-                stream=True
+                timeout=(45, 180)
             )
-            if r.status_code != 200:
+            if r.status_code != 200 or not r.content or not r.content.startswith(b"PK\x03\x04"):
                 continue
 
-            first = True
-            with open(part_file, "wb") as f:
-                for chunk in r.iter_content(chunk_size=32768):
-                    if first:
-                        first = False
-                        if not chunk.startswith(b"PK\x03\x04"):  # 校验 EPUB Zip 幻数
-                            if part_file.exists():
-                                part_file.unlink()
-                            break
-                    f.write(chunk)
-
-            if part_file.exists() and part_file.stat().st_size > 1024:
+            if len(r.content) > 1024:
+                with open(part_file, "wb") as f:
+                    f.write(r.content)
                 if local_file.exists():
                     local_file.unlink()
                 part_file.rename(local_file)
@@ -280,15 +360,15 @@ def search_standard_ebooks(intent: BookIntent) -> Optional[str]:
                     if epub_a:
                         epub_href = epub_a.get("href")
                         dl_url = f"https://standardebooks.org{epub_href}" if epub_href.startswith("/") else epub_href
+                        if "source=download" not in dl_url:
+                            dl_url += ("&" if "?" in dl_url else "?") + "source=download"
                         target_file = Config.CACHE_DIR / f"{intent.clean_title}.epub"
-                        with requests.get(dl_url, headers=HEADERS, proxies=proxies, timeout=60, stream=True) as r:
-                            if r.status_code == 200:
-                                with open(target_file, "wb") as f:
-                                    for c in r.iter_content(32768):
-                                        f.write(c)
-                                if target_file.exists() and target_file.stat().st_size > 1024:
-                                    print(f"[+] [Standard Ebooks] 下载成功: {target_file}")
-                                    return str(target_file)
+                        r = requests.get(dl_url, headers=HEADERS, proxies=proxies, timeout=60)
+                        if r.status_code == 200 and r.content and r.content.startswith(b"PK\x03\x04") and len(r.content) > 1024:
+                            with open(target_file, "wb") as f:
+                                f.write(r.content)
+                            print(f"[+] [Standard Ebooks] 下载成功: {target_file}")
+                            return str(target_file)
     except Exception:
         pass
     return None
