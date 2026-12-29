@@ -14,6 +14,7 @@ import os
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
+import requests
 
 from src.config import Config
 from src.db import Database
@@ -70,7 +71,40 @@ def _reset_daily_if_needed(state: Dict):
         state["daily_total_ingested"] = 0
 
 
-def _silent_archive_book(intent: BookIntent, allow_zlib: bool = True) -> tuple[bool, Optional[str], bool]:
+def _download_direct_pdf(url: str, title: str) -> Optional[str]:
+    """直链下载官方免费 PDF（如 OpenStax 美国教材），不消耗 Z-Lib 配额"""
+    safe_name = "".join(c if c not in r'\/:*?"<>|' else "_" for c in title).strip()
+    target = Config.CACHE_DIR / f"{safe_name}.pdf"
+    proxies = {"http": Config.HTTP_PROXY, "https": Config.HTTP_PROXY} if Config.HTTP_PROXY else None
+    try:
+        print(f"[*] [直链官方源] 正在下载《{title}》PDF ...")
+        with requests.get(url, proxies=proxies, timeout=180, stream=True) as r:
+            if r.status_code != 200:
+                return None
+            first = True
+            with open(target, "wb") as f:
+                for chunk in r.iter_content(chunk_size=65536):
+                    if first:
+                        first = False
+                        if not chunk.startswith(b"%PDF-"):
+                            target.unlink(missing_ok=True)
+                            return None
+                    f.write(chunk)
+        if target.exists() and target.stat().st_size > 4096:
+            return str(target)
+    except Exception as e:
+        print(f"[!] 官方直链下载异常: {e}")
+        target.unlink(missing_ok=True)
+    return None
+
+
+def _silent_archive_book(
+    intent: BookIntent,
+    allow_zlib: bool = True,
+    allow_pdf: bool = False,
+    direct_url: Optional[str] = None,
+    direct_source: str = "OpenStax Official",
+) -> tuple[bool, Optional[str], bool]:
     """
     静默搜寻并直接归档到 Calibre 主库（不发邮件）。
     返回: (是否成功入库或已存在, 命中来源, 是否消耗了 Z-Library 配额)
@@ -84,8 +118,15 @@ def _silent_archive_book(intent: BookIntent, allow_zlib: bool = True) -> tuple[b
     matched_by = None
     used_zlib = False
 
+    # 0.5 官方免费直链 PDF（OpenStax 等，不消耗 Z-Lib 配额）
+    if direct_url:
+        f = _download_direct_pdf(direct_url, intent.clean_title)
+        if f:
+            local_file = f
+            matched_by = direct_source
+
     # 1. 英文公版优先走无配额限制渠道（不消耗 Z-Lib 次数）
-    if any(ord(c) < 128 for c in (intent.base_title or intent.clean_title)):
+    if not local_file and not allow_pdf and any(ord(c) < 128 for c in (intent.base_title or intent.clean_title)):
         for fn, name in ((search_standard_ebooks, "Standard Ebooks"), (search_gutenberg, "Project Gutenberg")):
             f = fn(intent)
             if f:
@@ -93,9 +134,9 @@ def _silent_archive_book(intent: BookIntent, allow_zlib: bool = True) -> tuple[b
                 matched_by = name
                 break
 
-    # 2. Z-Library（受日配额保护）
+    # 2. Z-Library（受日配额保护，专业书/教材支持 PDF）
     if not local_file and allow_zlib:
-        f = search_zlib(intent)
+        f = search_zlib(intent, allow_pdf=allow_pdf)
         if f:
             local_file = f
             matched_by = "Z-Library"
@@ -216,9 +257,18 @@ def run_daily_curation(max_zlib_per_day: Optional[int] = None, force_radar: bool
                 intent = BookIntent(
                     title=item["title"],
                     author=item.get("author") or None,
-                    source="classic_top1000",
+                    source=item.get("source_tag") or "classic_top1000",
                 )
-                ok, source_name, used_zlib = _silent_archive_book(intent, allow_zlib=True)
+                allow_pdf = bool(item.get("allow_pdf", False))
+                direct_url = item.get("direct_url")
+                direct_source = item.get("direct_source", "OpenStax Official")
+                ok, source_name, used_zlib = _silent_archive_book(
+                    intent,
+                    allow_zlib=True,
+                    allow_pdf=allow_pdf,
+                    direct_url=direct_url,
+                    direct_source=direct_source,
+                )
                 if used_zlib:
                     state["daily_zlib_used"] += 1
                 item["attempts"] = item.get("attempts", 0) + 1

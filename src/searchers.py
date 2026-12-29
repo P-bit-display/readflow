@@ -176,8 +176,8 @@ def _normalize_author(text: str) -> str:
     return s
 
 
-def _select_best_zlib_card(cards, intent: BookIntent):
-    """从 Z-Library 搜索卡片中严格校验并选出最佳匹配的 EPUB 卡片，过滤蜜罐与无关书"""
+def _select_best_zlib_card(cards, intent: BookIntent, allowed_exts: tuple = ("epub",)):
+    """从 Z-Library 搜索卡片中严格校验并选出最佳匹配的卡片，过滤蜜罐与无关书"""
     target_main = _extract_main_title(intent.base_title or intent.clean_title)
     target_author = _normalize_author(intent.author or "")
     best_card = None
@@ -185,7 +185,7 @@ def _select_best_zlib_card(cards, intent: BookIntent):
 
     for c in cards:
         ext = (c.get("extension") or "").lower()
-        if ext != "epub":
+        if ext not in allowed_exts:
             continue
 
         title_el = c.find("div", {"slot": "title"})
@@ -232,17 +232,21 @@ def _select_best_zlib_card(cards, intent: BookIntent):
     return best_card if best_score >= 65 else None
 
 
-def search_zlib(intent: BookIntent) -> Optional[str]:
-    """通过 Z-Library 检索并流式校验下载 EPUB (支持多备份站点自动切换)"""
+def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
+    """通过 Z-Library 检索并校验下载 EPUB（专业书/教材支持放宽至 PDF，支持多备份站点自动切换）"""
     if not Config.ZLIB_USER_ID or not Config.ZLIB_USER_KEY:
         return None
 
     queries = [intent.isbn] if intent.isbn else []
     if intent.base_title:
-        queries.append(f"{intent.base_title} {intent.author or ''}".strip())
+        if intent.author:
+            queries.append(f"{intent.base_title} {intent.author}".strip())
         queries.append(intent.base_title)
     if intent.clean_title not in queries:
         queries.append(intent.clean_title)
+
+    ext_query = "extensions%5B0%5D=epub&extensions%5B1%5D=pdf" if allow_pdf else "extensions%5B0%5D=epub"
+    allowed_exts = ("epub", "pdf") if allow_pdf else ("epub",)
 
     domains = ZLibEngine.get_domains()
     for domain_name in domains:
@@ -251,7 +255,7 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
         domain_failed = False
         domain_ok = False
         for q in queries:
-            search_url = f"{domain}/s/{cffi_requests.utils.quote(q)}?extensions%5B0%5D=epub"
+            search_url = f"{domain}/s/{cffi_requests.utils.quote(q)}?{ext_query}"
             print(f"[*] [Z-Lib ({domain_name})] 正在检索: {q} ...")
             try:
                 resp = ZLibEngine._get_page(search_url)
@@ -260,11 +264,11 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
                     ZLibEngine.active_domain = domain_name
                     soup = BeautifulSoup(resp.text, "html.parser")
                     cards = soup.select("z-bookcard")
-                    selected_card = _select_best_zlib_card(cards, intent)
+                    selected_card = _select_best_zlib_card(cards, intent, allowed_exts=allowed_exts)
                     if selected_card:
                         title_el = selected_card.find("div", {"slot": "title"})
                         matched_t = title_el.get_text(strip=True) if title_el else selected_card.get("href")
-                        print(f"[+] [Z-Lib ({domain_name})] 精准命中: {matched_t}")
+                        print(f"[+] [Z-Lib ({domain_name})] 精准命中: {matched_t} ({selected_card.get('extension', 'epub')})")
                         break
                 elif not resp or resp.status_code in (403, 502, 503, 504):
                     code = resp.status_code if resp else "TIMEOUT"
@@ -284,6 +288,9 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
         if not selected_card:
             continue
 
+        selected_ext = (selected_card.get("extension") or "epub").lower()
+        if selected_ext not in ("epub", "pdf"):
+            selected_ext = "epub"
         selected_href = selected_card.get("href")
         detail_url = f"{domain}{selected_href}"
         detail_resp = ZLibEngine._get_page(detail_url)
@@ -298,8 +305,8 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
         dl_path = dl_btn.get("href")
         dl_url = f"{domain}{dl_path}" if dl_path.startswith("/") else dl_path
 
-        local_file = Config.CACHE_DIR / f"{intent.clean_title}.epub"
-        part_file = Config.CACHE_DIR / f"{intent.clean_title}.epub.part"
+        local_file = Config.CACHE_DIR / f"{intent.clean_title}.{selected_ext}"
+        part_file = Config.CACHE_DIR / f"{intent.clean_title}.{selected_ext}.part"
 
         try:
             r = ZLibEngine.session.get(
@@ -307,9 +314,12 @@ def search_zlib(intent: BookIntent) -> Optional[str]:
                 cookies=ZLibEngine.cookies,
                 proxies=ZLibEngine._get_proxies(),
                 impersonate="chrome120",
-                timeout=(45, 180)
+                timeout=(45, 240)
             )
-            if r.status_code != 200 or not r.content or not r.content.startswith(b"PK\x03\x04"):
+            if r.status_code != 200 or not r.content:
+                continue
+            valid_magic = r.content.startswith(b"%PDF-") if selected_ext == "pdf" else r.content.startswith(b"PK\x03\x04")
+            if not valid_magic:
                 continue
 
             if len(r.content) > 1024:

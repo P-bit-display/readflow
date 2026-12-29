@@ -171,12 +171,14 @@ def _upload_to_calibre_web(epub_path: str, book_title: str) -> bool:
             upload_headers["X-CSRFToken"] = upload_csrf
 
         filename = os.path.basename(epub_path)
+        ext = os.path.splitext(filename)[1].lower()
+        mime_type = "application/pdf" if ext == ".pdf" else "application/epub+zip"
         form_data = {"csrf_token": upload_csrf} if upload_csrf else {}
 
         print(f"[*] 正在通过 Calibre-Web API 直接入库《{book_title}》({base_url}) ...")
         with open(epub_path, "rb") as f:
-            files = {"btn-upload": (filename, f, "application/epub+zip")}
-            r_up = sess.post(upload_url, data=form_data, files=files, headers=upload_headers, timeout=120)
+            files = {"btn-upload": (filename, f, mime_type)}
+            r_up = sess.post(upload_url, data=form_data, files=files, headers=upload_headers, timeout=180)
 
         if r_up.status_code in (200, 302):
             book_loc = ""
