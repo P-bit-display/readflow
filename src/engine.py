@@ -109,6 +109,14 @@ class ReadFlowEngine:
                 if not Database.is_seen(intent.clean_title, intent.base_title):
                     success = cls.process_intent(intent)
                     time.sleep(3)  # 温和间隔
+
+            # 每日自动策展（热门新书雷达 + Top 1000 经典缺失静默滴灌，纯入库不发邮件）
+            if os.getenv("ENABLE_AUTO_CURATOR", "true").lower() == "true":
+                try:
+                    from src.curator import run_daily_curation
+                    run_daily_curation()
+                except Exception as ce:
+                    print(f"[!] 每日自动策展异常: {ce}")
         finally:
             SystemState.is_syncing = False
             SystemState.clear_active_task()
