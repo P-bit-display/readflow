@@ -81,6 +81,9 @@ async def handle_get_config(request):
         "NAS_CALIBRE_DB": os.getenv("NAS_CALIBRE_DB", ""),
         "NAS_INBOX_DIR": os.getenv("NAS_INBOX_DIR", ""),
         "NAS_PUSH_DIR": os.getenv("NAS_PUSH_DIR", ""),
+        "CALIBRE_WEB_URL": os.getenv("CALIBRE_WEB_URL", ""),
+        "CALIBRE_WEB_USER": os.getenv("CALIBRE_WEB_USER", ""),
+        "CALIBRE_WEB_PASS_MASKED": "••••••••" if os.getenv("CALIBRE_WEB_PASS") else "",
         "ZLIB_EMAIL": os.getenv("ZLIB_EMAIL", ""),
         "ZLIB_PASSWORD_MASKED": "••••••••" if os.getenv("ZLIB_PASSWORD") else "",
         "ZLIB_USER_ID": os.getenv("ZLIB_USER_ID", ""),
@@ -107,9 +110,9 @@ async def handle_update_config(request):
                         current_env[k.strip()] = v.strip()
 
         for k, v in data.items():
-            if k in ("ZLIB_PASSWORD_MASKED", "SMTP_PASSWORD_MASKED"):
+            if k in ("ZLIB_PASSWORD_MASKED", "SMTP_PASSWORD_MASKED", "CALIBRE_WEB_PASS_MASKED"):
                 continue
-            if k in ("ZLIB_PASSWORD", "SMTP_PASSWORD") and not v:
+            if k in ("ZLIB_PASSWORD", "SMTP_PASSWORD", "CALIBRE_WEB_PASS") and not v:
                 continue
             if isinstance(v, bool):
                 current_env[k] = "true" if v else "false"
@@ -142,6 +145,10 @@ async def handle_update_config(request):
             f"NAS_CALIBRE_DB={current_env.get('NAS_CALIBRE_DB', '')}",
             f"NAS_INBOX_DIR={current_env.get('NAS_INBOX_DIR', '')}",
             f"NAS_PUSH_DIR={current_env.get('NAS_PUSH_DIR', '')}",
+            f"CALIBRE_WEB_URL={current_env.get('CALIBRE_WEB_URL', '')}",
+            f"CALIBRE_WEB_USER={current_env.get('CALIBRE_WEB_USER', '')}",
+            f"CALIBRE_WEB_PASS={current_env.get('CALIBRE_WEB_PASS', '')}",
+            f"NAS_SHELF_SYNC_SCRIPT={current_env.get('NAS_SHELF_SYNC_SCRIPT', '')}",
             "",
             "# 4. 多书源检索凭据与备份网络",
             f"ZLIB_EMAIL={current_env.get('ZLIB_EMAIL', '')}",

@@ -672,6 +672,21 @@
             <label class="form-label">🏛️ 群晖 Calibre 数据库绝对路径</label>
             <input type="text" id="cfg-nas-db" class="form-control">
           </div>
+
+          <div class="form-group">
+            <label class="form-label">🌐 Calibre-Web 直接入库地址 (CALIBRE_WEB_URL)</label>
+            <input type="text" id="cfg-cw-url" class="form-control" placeholder="例如 http://192.168.50.120:8083">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">👤 Calibre-Web 登录账号 (CALIBRE_WEB_USER)</label>
+            <input type="text" id="cfg-cw-user" class="form-control" placeholder="例如 placid">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">🔒 Calibre-Web 登录密码 (CALIBRE_WEB_PASS)</label>
+            <input type="password" id="cfg-cw-pass" class="form-control" placeholder="留空表示保持原有密码不变">
+          </div>
         </form>
 
         <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-top: 18px;">
@@ -884,6 +899,10 @@
         document.getElementById("cfg-proxy").value = cfg.HTTP_PROXY || "";
         document.getElementById("cfg-nas-host").value = cfg.NAS_SSH_HOST || "";
         document.getElementById("cfg-nas-db").value = cfg.NAS_CALIBRE_DB || "";
+        document.getElementById("cfg-cw-url").value = cfg.CALIBRE_WEB_URL || "";
+        document.getElementById("cfg-cw-user").value = cfg.CALIBRE_WEB_USER || "";
+        document.getElementById("cfg-cw-pass").value = "";
+        document.getElementById("cfg-cw-pass").placeholder = cfg.CALIBRE_WEB_PASS_MASKED ? "已配置密码（留空则保持不变）" : "输入 Calibre-Web 密码以开启自动入库";
 
         // Privacy sanitization for demo/screenshots
         if (window.location.search.includes("demo=1")) {
@@ -913,7 +932,10 @@
         ZLIB_BACKUP_DOMAINS: document.getElementById("cfg-zlib-backups").value.trim(),
         HTTP_PROXY: document.getElementById("cfg-proxy").value.trim(),
         NAS_SSH_HOST: document.getElementById("cfg-nas-host").value.trim(),
-        NAS_CALIBRE_DB: document.getElementById("cfg-nas-db").value.trim()
+        NAS_CALIBRE_DB: document.getElementById("cfg-nas-db").value.trim(),
+        CALIBRE_WEB_URL: document.getElementById("cfg-cw-url").value.trim(),
+        CALIBRE_WEB_USER: document.getElementById("cfg-cw-user").value.trim(),
+        CALIBRE_WEB_PASS: document.getElementById("cfg-cw-pass").value.trim()
       };
 
       try {

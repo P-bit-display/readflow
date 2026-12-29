@@ -28,6 +28,12 @@ class Config:
     NAS_INBOX_DIR = os.getenv("NAS_INBOX_DIR", "").strip()
     NAS_PUSH_DIR = os.getenv("NAS_PUSH_DIR", "").strip()
 
+    # Calibre-Web 自动上传入库 API 配置 (推荐，零并发锁表风险)
+    CALIBRE_WEB_URL = os.getenv("CALIBRE_WEB_URL", "").strip().rstrip("/")
+    CALIBRE_WEB_USER = os.getenv("CALIBRE_WEB_USER", "").strip()
+    CALIBRE_WEB_PASS = os.getenv("CALIBRE_WEB_PASS", "").strip()
+    NAS_SHELF_SYNC_SCRIPT = os.getenv("NAS_SHELF_SYNC_SCRIPT", "").strip()
+
     # 多检索源与网络
     ZLIB_EMAIL = os.getenv("ZLIB_EMAIL", "").strip()
     ZLIB_PASSWORD = os.getenv("ZLIB_PASSWORD", "").strip()
