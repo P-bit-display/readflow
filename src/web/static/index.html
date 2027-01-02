@@ -713,6 +713,41 @@
             <label class="form-label">🔒 Calibre-Web 登录密码 (CALIBRE_WEB_PASS)</label>
             <input type="password" id="cfg-cw-pass" class="form-control" placeholder="留空表示保持原有密码不变">
           </div>
+
+          <div class="form-group">
+            <label class="form-label">📚 每日自动策展 Z-Lib 配额上限</label>
+            <input type="number" id="cfg-curator-limit" class="form-control" placeholder="8">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">⭐ 豆瓣热门新书最低评分阈值</label>
+            <input type="number" step="0.1" id="cfg-radar-rating" class="form-control" placeholder="8.0">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">🧲 聆音 PT 站点地址 (SOULVOICE_URL)</label>
+            <input type="text" id="cfg-pt-url" class="form-control" placeholder="https://pt.soulvoice.club">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">🍪 聆音 PT Cookie (SOULVOICE_COOKIE)</label>
+            <input type="password" id="cfg-pt-cookie" class="form-control" placeholder="留空表示保持原有 Cookie 不变">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">⚡ Transmission RPC 地址 (TRANSMISSION_URL)</label>
+            <input type="text" id="cfg-tr-url" class="form-control" placeholder="http://192.168.1.100:9091/transmission/rpc">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">👤 Transmission 账号 (TRANSMISSION_USER)</label>
+            <input type="text" id="cfg-tr-user" class="form-control" placeholder="例如 placid">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">🔒 Transmission 密码 (TRANSMISSION_PASS)</label>
+            <input type="password" id="cfg-tr-pass" class="form-control" placeholder="留空表示保持原有密码不变">
+          </div>
         </form>
 
         <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-top: 18px;">
@@ -794,6 +829,7 @@
       if (source === 'cn_textbook') return `<span class="badge green">中国K12教材</span>`;
       if (source === 'author_maboyong') return `<span class="badge amber">马伯庸全集</span>`;
       if (source === 'author_shenshixi') return `<span class="badge green">沈石溪全集</span>`;
+      if (source === 'pt_harvest') return `<span class="badge green">PT 异步收割</span>`;
       if (source === 'radar_douban') return `<span class="badge green">豆瓣热门新书</span>`;
       if (source === 'radar_weread') return `<span class="badge blue">微信读书热榜</span>`;
       if (source === 'radar_goodreads') return `<span class="badge blue">GR热门新书</span>`;
@@ -986,6 +1022,15 @@
         document.getElementById("cfg-cw-user").value = cfg.CALIBRE_WEB_USER || "";
         document.getElementById("cfg-cw-pass").value = "";
         document.getElementById("cfg-cw-pass").placeholder = cfg.CALIBRE_WEB_PASS_MASKED ? "已配置密码（留空则保持不变）" : "输入 Calibre-Web 密码以开启自动入库";
+        document.getElementById("cfg-curator-limit").value = cfg.CURATOR_DAILY_ZLIB_LIMIT ?? 8;
+        document.getElementById("cfg-radar-rating").value = cfg.RADAR_DOUBAN_MIN_RATING ?? 8.0;
+        document.getElementById("cfg-pt-url").value = cfg.SOULVOICE_URL || "https://pt.soulvoice.club";
+        document.getElementById("cfg-pt-cookie").value = "";
+        document.getElementById("cfg-pt-cookie").placeholder = cfg.SOULVOICE_COOKIE_MASKED ? "已配置 Cookie（留空则保持不变）" : "输入 PT Cookie 以开启自动检索";
+        document.getElementById("cfg-tr-url").value = cfg.TRANSMISSION_URL || "";
+        document.getElementById("cfg-tr-user").value = cfg.TRANSMISSION_USER || "";
+        document.getElementById("cfg-tr-pass").value = "";
+        document.getElementById("cfg-tr-pass").placeholder = cfg.TRANSMISSION_PASS_MASKED ? "已配置密码（留空则保持不变）" : "输入 Transmission RPC 密码";
 
         // Privacy sanitization for demo/screenshots
         if (window.location.search.includes("demo=1")) {
@@ -996,6 +1041,8 @@
           document.getElementById("cfg-goodreads").value = "20576***";
           document.getElementById("cfg-cw-url").value = "http://192.168.1.100:8083";
           document.getElementById("cfg-cw-user").value = "reader";
+          document.getElementById("cfg-tr-url").value = "http://192.168.1.100:9091/transmission/rpc";
+          document.getElementById("cfg-tr-user").value = "reader";
           document.getElementById("cfg-nas-db").value = "/volume1/homes/reader/Books/00-Calibre/metadata.db";
         }
       } catch (e) {
@@ -1021,7 +1068,14 @@
         NAS_CALIBRE_DB: document.getElementById("cfg-nas-db").value.trim(),
         CALIBRE_WEB_URL: document.getElementById("cfg-cw-url").value.trim(),
         CALIBRE_WEB_USER: document.getElementById("cfg-cw-user").value.trim(),
-        CALIBRE_WEB_PASS: document.getElementById("cfg-cw-pass").value.trim()
+        CALIBRE_WEB_PASS: document.getElementById("cfg-cw-pass").value.trim(),
+        CURATOR_DAILY_ZLIB_LIMIT: parseInt(document.getElementById("cfg-curator-limit").value) || 8,
+        RADAR_DOUBAN_MIN_RATING: parseFloat(document.getElementById("cfg-radar-rating").value) || 8.0,
+        SOULVOICE_URL: document.getElementById("cfg-pt-url").value.trim(),
+        SOULVOICE_COOKIE: document.getElementById("cfg-pt-cookie").value.trim(),
+        TRANSMISSION_URL: document.getElementById("cfg-tr-url").value.trim(),
+        TRANSMISSION_USER: document.getElementById("cfg-tr-user").value.trim(),
+        TRANSMISSION_PASS: document.getElementById("cfg-tr-pass").value.trim()
       };
 
       try {

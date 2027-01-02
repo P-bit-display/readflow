@@ -110,6 +110,12 @@ async def handle_get_config(request):
         "ENABLE_AUTO_CURATOR": os.getenv("ENABLE_AUTO_CURATOR", "true").lower() == "true",
         "CURATOR_DAILY_ZLIB_LIMIT": int(os.getenv("CURATOR_DAILY_ZLIB_LIMIT", "8")),
         "RADAR_DOUBAN_MIN_RATING": float(os.getenv("RADAR_DOUBAN_MIN_RATING", "8.0")),
+        "ENABLE_SOULVOICE_PT": os.getenv("ENABLE_SOULVOICE_PT", "true").lower() == "true",
+        "SOULVOICE_URL": os.getenv("SOULVOICE_URL", "https://pt.soulvoice.club"),
+        "SOULVOICE_COOKIE_MASKED": "••••••••" if os.getenv("SOULVOICE_COOKIE") else "",
+        "TRANSMISSION_URL": os.getenv("TRANSMISSION_URL", ""),
+        "TRANSMISSION_USER": os.getenv("TRANSMISSION_USER", ""),
+        "TRANSMISSION_PASS_MASKED": "••••••••" if os.getenv("TRANSMISSION_PASS") else "",
     })
 
 async def handle_update_config(request):
@@ -125,9 +131,9 @@ async def handle_update_config(request):
                         current_env[k.strip()] = v.strip()
 
         for k, v in data.items():
-            if k in ("ZLIB_PASSWORD_MASKED", "SMTP_PASSWORD_MASKED", "CALIBRE_WEB_PASS_MASKED"):
+            if k in ("ZLIB_PASSWORD_MASKED", "SMTP_PASSWORD_MASKED", "CALIBRE_WEB_PASS_MASKED", "SOULVOICE_COOKIE_MASKED", "TRANSMISSION_PASS_MASKED"):
                 continue
-            if k in ("ZLIB_PASSWORD", "SMTP_PASSWORD", "CALIBRE_WEB_PASS") and not v:
+            if k in ("ZLIB_PASSWORD", "SMTP_PASSWORD", "CALIBRE_WEB_PASS", "SOULVOICE_COOKIE", "TRANSMISSION_PASS") and not v:
                 continue
             if isinstance(v, bool):
                 current_env[k] = "true" if v else "false"

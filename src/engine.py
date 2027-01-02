@@ -110,6 +110,13 @@ class ReadFlowEngine:
                     success = cls.process_intent(intent)
                     time.sleep(3)  # 温和间隔
 
+            # 异步收割 Transmission 中已 100% 下载完成但此前超时未归档的 PT 电子书（保留原种继续保种）
+            try:
+                from src.pt_source import harvest_completed_pt_books
+                harvest_completed_pt_books()
+            except Exception as pe:
+                print(f"[!] PT 异步收割异常: {pe}")
+
             # 每日自动策展（热门新书雷达 + Top 1000 经典缺失静默滴灌，纯入库不发邮件）
             if os.getenv("ENABLE_AUTO_CURATOR", "true").lower() == "true":
                 try:

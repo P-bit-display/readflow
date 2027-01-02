@@ -10,6 +10,7 @@ pt_source.py
 """
 
 import base64
+import json
 import os
 import re
 import subprocess
@@ -81,7 +82,7 @@ class TransmissionClient:
                 "torrent-get",
                 {
                     "ids": [torrent_id],
-                    "fields": ["id", "name", "percentDone", "status", "downloadDir", "files", "errorString"],
+                    "fields": ["id", "hashString", "name", "percentDone", "status", "downloadDir", "files", "errorString"],
                 },
             )
             torrents = (res.get("arguments") or {}).get("torrents") or []
@@ -215,6 +216,12 @@ def download_soulvoice_torrent_files(dl_url: str, allowed_exts: Tuple[str, ...] 
         if not done:
             print(f"[!] [Transmission] 种子 ID={tid} 等待超时（后台仍在继续下载）")
             return []
+        # 同步登记已处理的种子 hash，防止异步收割器重复入库
+        done_hash = done.get("hashString")
+        if done_hash:
+            hmap = _load_harvested()
+            hmap[done_hash] = {"name": done.get("name"), "status": "sync_downloaded", "at": int(time.time())}
+            _save_harvested(hmap)
     except Exception as e:
         print(f"[!] [Transmission] RPC 通信异常: {e}")
         return []
@@ -324,3 +331,148 @@ def search_soulvoice_pt(intent: BookIntent, allow_pdf: bool = False) -> Optional
         return downloaded[0]
     downloaded.sort(key=lambda p: title_similarity(q, Path(p).stem), reverse=True)
     return downloaded[0]
+
+
+# ========================================================
+# Transmission 异步完成电子书自动收割器（不漏掉任何大合集/慢速种子）
+# ========================================================
+_PT_HARVEST_FILE = Config.DATA_DIR / "pt_harvested.json"
+
+
+def _load_harvested() -> Dict[str, Dict]:
+    if _PT_HARVEST_FILE.exists():
+        try:
+            data = json.loads(_PT_HARVEST_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _save_harvested(data: Dict[str, Dict]):
+    tmp = _PT_HARVEST_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, _PT_HARVEST_FILE)
+
+
+def harvest_completed_pt_books() -> int:
+    """
+    扫描群晖 Transmission 中 readflow_books 目录下已 100% 完成但尚未归档的电子书种子：
+    - 自动提取其中的 EPUB/PDF 上传至 Calibre-Web 主库
+    - 原文件保留在 Transmission 继续保种（防 H&R）
+    - 返回本次新收割入库的电子书数量
+    """
+    if os.getenv("ENABLE_SOULVOICE_PT", "true").lower() not in ("1", "true", "yes"):
+        return 0
+    rpc_url, rpc_user, rpc_pass, dl_dir, host_dir = _get_transmission_config()
+    if not rpc_url:
+        return 0
+
+    from src.db import Database
+    from src.delivery import _upload_to_calibre_web, _trigger_nas_chinese_shelf_sync
+
+    try:
+        tr = TransmissionClient(rpc_url, rpc_user, rpc_pass)
+        res = tr.call(
+            "torrent-get",
+            {"fields": ["id", "hashString", "name", "percentDone", "downloadDir", "files"]},
+            timeout=15,
+        )
+        torrents = (res.get("arguments") or {}).get("torrents") or []
+    except Exception:
+        return 0
+
+    harvested = _load_harvested()
+    book_dir_marker = os.path.basename(dl_dir.rstrip("/")) or "readflow_books"
+    newly_ingested = 0
+
+    for t in torrents:
+        t_dir = (t.get("downloadDir") or "").rstrip("/")
+        if book_dir_marker not in t_dir:
+            continue
+        if float(t.get("percentDone", 0)) < 1.0:
+            continue
+
+        t_hash = t.get("hashString") or str(t.get("id"))
+        if t_hash in harvested:
+            continue
+
+        files = t.get("files") or []
+        book_files = [
+            f.get("name")
+            for f in files
+            if os.path.splitext(f.get("name") or "")[1].lower() in (".epub", ".pdf")
+        ]
+        if not book_files:
+            harvested[t_hash] = {"name": t.get("name"), "status": "no_book_files", "at": int(time.time())}
+            _save_harvested(harvested)
+            continue
+
+        uploaded_in_torrent = 0
+        for rel in book_files:
+            stem = Path(rel).stem
+            # 跳过已由主流程入库记账的书目，避免重复上传
+            if Database.is_seen(stem, stem):
+                uploaded_in_torrent += 1
+                continue
+
+            nas_file = f"{host_dir}/{rel}"
+            local_name = clean_filename(os.path.basename(rel))
+            local_path = Config.CACHE_DIR / local_name
+            ext = os.path.splitext(local_name)[1].lower()
+
+            try:
+                if Config.NAS_SSH_HOST:
+                    r_cat = subprocess.run(
+                        ["ssh", Config.NAS_SSH_HOST, f"cat \"{nas_file}\""],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=120,
+                    )
+                    if r_cat.returncode != 0 or len(r_cat.stdout) <= 1024:
+                        continue
+                    valid = r_cat.stdout.startswith(b"%PDF-") if ext == ".pdf" else r_cat.stdout.startswith(b"PK\x03\x04")
+                    if not valid:
+                        continue
+                    local_path.write_bytes(r_cat.stdout)
+                elif os.path.exists(nas_file):
+                    local_path = Path(nas_file)
+                else:
+                    continue
+
+                size_mb = round(local_path.stat().st_size / (1024 * 1024), 2)
+                if _upload_to_calibre_web(str(local_path), stem):
+                    Database.record_book(
+                        title=stem,
+                        clean_title=stem,
+                        base_title=stem,
+                        author=None,
+                        isbn=None,
+                        source="pt_harvest",
+                        status="ingested_only",
+                        matched_by="聆音 PT (异步保种收割)",
+                        size_mb=size_mb,
+                        recipient="Calibre 主库 (静默归档)",
+                    )
+                    uploaded_in_torrent += 1
+                    newly_ingested += 1
+                    print(f"[PT Harvest] ✅ 异步收割已完成 PT 电子书入库: 《{stem}》 ({size_mb} MB)")
+                if Config.NAS_SSH_HOST and local_path.exists():
+                    local_path.unlink(missing_ok=True)
+            except Exception as e:
+                print(f"[!] [PT Harvest] 收割 {rel} 异常: {e}")
+
+        if uploaded_in_torrent >= len(book_files):
+            harvested[t_hash] = {
+                "name": t.get("name"),
+                "files": len(book_files),
+                "status": "harvested",
+                "at": int(time.time()),
+            }
+            _save_harvested(harvested)
+
+    if newly_ingested > 0:
+        _trigger_nas_chinese_shelf_sync()
+
+    return newly_ingested
