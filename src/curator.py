@@ -280,6 +280,17 @@ def _silent_archive_book(
         except Exception as e:
             print(f"[!] [Open Sources] 检索异常: {e}")
 
+    # 2.5 私有 PT 电子书源（聆音 Soulvoice + Transmission 自动下载保种，不消耗 Z-Lib 配额）
+    if not local_file:
+        try:
+            from src.pt_source import search_soulvoice_pt
+            f = search_soulvoice_pt(intent, allow_pdf=allow_pdf)
+            if f:
+                local_file = f
+                matched_by = "聆音 PT"
+        except Exception as e:
+            print(f"[!] [聆音 PT] 检索异常: {e}")
+
     # 3. Z-Library（受日配额保护，专业书/教材支持 PDF）
     if not local_file and allow_zlib:
         f = search_zlib(intent, allow_pdf=allow_pdf)

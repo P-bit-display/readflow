@@ -34,6 +34,17 @@ class Config:
     CALIBRE_WEB_PASS = os.getenv("CALIBRE_WEB_PASS", "").strip()
     NAS_SHELF_SYNC_SCRIPT = os.getenv("NAS_SHELF_SYNC_SCRIPT", "").strip()
 
+    # 私有追踪器 (PT: 聆音 Soulvoice) 与群晖 Transmission 自动下载保种配置 (可选)
+    ENABLE_SOULVOICE_PT = os.getenv("ENABLE_SOULVOICE_PT", "true").lower() == "true"
+    SOULVOICE_URL = os.getenv("SOULVOICE_URL", "https://pt.soulvoice.club").strip().rstrip("/")
+    SOULVOICE_COOKIE = os.getenv("SOULVOICE_COOKIE", "").strip()
+    SOULVOICE_UA = os.getenv("SOULVOICE_UA", "").strip()
+    TRANSMISSION_URL = os.getenv("TRANSMISSION_URL", "").strip()
+    TRANSMISSION_USER = os.getenv("TRANSMISSION_USER", "").strip()
+    TRANSMISSION_PASS = os.getenv("TRANSMISSION_PASS", "").strip()
+    TRANSMISSION_BOOK_DIR = os.getenv("TRANSMISSION_BOOK_DIR", "/downloads/readflow_books").strip()
+    TRANSMISSION_HOST_BOOK_DIR = os.getenv("TRANSMISSION_HOST_BOOK_DIR", "/volume1/video/downloads/readflow_books").strip()
+
     # 多检索源与网络
     ZLIB_EMAIL = os.getenv("ZLIB_EMAIL", "").strip()
     ZLIB_PASSWORD = os.getenv("ZLIB_PASSWORD", "").strip()

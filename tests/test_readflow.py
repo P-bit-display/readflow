@@ -129,6 +129,12 @@ class TestDeliveryAndUtils(unittest.TestCase):
             with zipfile.ZipFile(result) as z:
                 self.assertIn("mimetype", z.namelist())
 
+    def test_pt_size_parser(self):
+        from src.pt_source import _parse_size_mb
+        self.assertAlmostEqual(_parse_size_mb("37.64 MB"), 37.64, places=2)
+        self.assertAlmostEqual(_parse_size_mb("512 KB"), 0.5, places=2)
+        self.assertAlmostEqual(_parse_size_mb("1.5 GB"), 1536.0, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -669,6 +669,14 @@ def cascade_search(intent: BookIntent) -> Tuple[Optional[str], Optional[str]]:
     if res := search_calibre(intent):
         return res, "Calibre Library"
 
+    # 0.5 私有电子书 PT（聆音 Soulvoice + Transmission 自动下载保种，不占 Z-Lib 配额）
+    try:
+        from src.pt_source import search_soulvoice_pt
+        if res := search_soulvoice_pt(intent, allow_pdf=False):
+            return res, "聆音 PT"
+    except Exception as e:
+        print(f"[!] [聆音 PT] 检索异常: {e}")
+
     # 1. Z-Lib 主站与备份镜像
     if res := search_zlib(intent):
         domain = ZLibEngine.active_domain or "Z-Library"

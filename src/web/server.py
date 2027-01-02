@@ -182,6 +182,17 @@ async def handle_update_config(request):
             f"ENABLE_AUTO_CURATOR={current_env.get('ENABLE_AUTO_CURATOR', 'true')}",
             f"CURATOR_DAILY_ZLIB_LIMIT={current_env.get('CURATOR_DAILY_ZLIB_LIMIT', '8')}",
             f"RADAR_DOUBAN_MIN_RATING={current_env.get('RADAR_DOUBAN_MIN_RATING', '8.0')}",
+            "",
+            "# 6. 私有 PT (聆音 Soulvoice) 与 Transmission 自动保种",
+            f"ENABLE_SOULVOICE_PT={current_env.get('ENABLE_SOULVOICE_PT', 'true')}",
+            f"SOULVOICE_URL={current_env.get('SOULVOICE_URL', 'https://pt.soulvoice.club')}",
+            f"SOULVOICE_COOKIE={current_env.get('SOULVOICE_COOKIE', '')}",
+            f"SOULVOICE_UA={current_env.get('SOULVOICE_UA', '')}",
+            f"TRANSMISSION_URL={current_env.get('TRANSMISSION_URL', '')}",
+            f"TRANSMISSION_USER={current_env.get('TRANSMISSION_USER', '')}",
+            f"TRANSMISSION_PASS={current_env.get('TRANSMISSION_PASS', '')}",
+            f"TRANSMISSION_BOOK_DIR={current_env.get('TRANSMISSION_BOOK_DIR', '/downloads/readflow_books')}",
+            f"TRANSMISSION_HOST_BOOK_DIR={current_env.get('TRANSMISSION_HOST_BOOK_DIR', '/volume1/video/downloads/readflow_books')}",
             ""
         ]
 

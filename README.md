@@ -107,6 +107,9 @@ flowchart TD
 - 🏛️ **群晖 NAS / Calibre-Web 零锁表直传闭环**：
   * 支持远程 SSH 直查群晖 NAS 上的 `metadata.db`，已有图书零流量复用。
   * 支持直接对接 **Calibre-Web `/upload` 官方上传接口**（自动提取 CSRF Token，支持 EPUB 与 PDF），由 Calibre-Web 自身写入 `metadata.db`，**0 SQLite 并发锁表风险**，网页端与 OPDS 秒级可见；入库后后台自动触发中文硬链接书架增量刷新（未配置 API 时自动回退至 `/05-inbox` 保底）。
+- 🧲 **私有电子书 PT 站（聆音 Club / NexusPHP）+ Transmission 自动下载保种联动**：
+  * 原生支持检索聆音 Club 电子书专区（`special.php?cat=500`），精准匹配活种后通过 **Transmission JSON-RPC** 自动推送至群晖专用电子书目录下载。
+  * **严守 PT 保种规则**：下载完成后自动提取 EPUB/PDF 上传至 Calibre-Web 入库，**原文件保留在 Transmission 持续做种**（绝不删种/防 H&R），且完全不消耗 Z-Library 每日配额。
 - 🗂️ **零额外空间中文分类书架（Hardlink Mirror）**：
   * 内置 [`tools/sync_chinese_shelf.py`](tools/sync_chinese_shelf.py) 工具，利用 Linux / 群晖 Btrfs 底层硬链接（`os.link`）瞬间生成纯正中文「作者/书名.epub」目录树（如 `/Books/中文书架/`）。
   * **0 风险**，完全不破坏 Calibre 内部数据库与拼音目录映射；**0 额外磁盘占用**，便于在 Mac 访达（SMB）、手机网盘或群晖 File Station 中直接浏览阅读。
