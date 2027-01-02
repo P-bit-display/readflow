@@ -14,18 +14,23 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
 
+_GR_CONSECUTIVE_ERRS = 0
+
+
 def fetch_douban_wishes(user_id: str) -> List[BookIntent]:
-    """抓取豆瓣个人想读书单（网页流优先，官方 RSS 动态流容灾保底）"""
+    """抓取豆瓣个人想读书单（网页流优先，仅在网页流失败或为空时自动降级到官方 RSS 容灾流）"""
     if not user_id:
         return []
     
     intents: List[BookIntent] = []
     seen: Set[str] = set()
+    sess = requests.Session()
+    sess.trust_env = False  # 国内直连豆瓣，避免走代理超时
 
     # 1. 网页想读流
     html_url = f"https://book.douban.com/people/{user_id}/wish"
     try:
-        resp = requests.get(html_url, headers=HEADERS, timeout=15)
+        resp = sess.get(html_url, headers=HEADERS, timeout=15)
         if resp.status_code == 200:
             soup = BeautifulSoup(resp.text, "html.parser")
             for item in soup.select(".interest-list .subject-item"):
@@ -42,10 +47,14 @@ def fetch_douban_wishes(user_id: str) -> List[BookIntent]:
     except Exception as e:
         print(f"[*] 豆瓣网页抓取受限或超时，自动切换至 RSS 容灾流: {e}")
 
-    # 2. 官方 RSS 容灾流
+    # 网页流已成功获取时直接返回，减少无效请求与日志噪音
+    if intents:
+        return intents
+
+    # 2. 官方 RSS 容灾流（仅在网页流失败或为空时启用）
     rss_url = f"https://www.douban.com/feed/people/{user_id}/interests"
     try:
-        resp = requests.get(rss_url, headers=HEADERS, timeout=15)
+        resp = sess.get(rss_url, headers=HEADERS, timeout=15)
         if resp.status_code == 200:
             feed = feedparser.parse(resp.text)
             for entry in feed.entries:
@@ -61,7 +70,8 @@ def fetch_douban_wishes(user_id: str) -> List[BookIntent]:
     return intents
 
 def fetch_goodreads_wishes(user_id: str) -> List[BookIntent]:
-    """抓取 Goodreads 个人 Want to Read 动态流"""
+    """抓取 Goodreads 个人 Want to Read 动态流（内置连续超时日志节流）"""
+    global _GR_CONSECUTIVE_ERRS
     if not user_id:
         return []
 
@@ -69,11 +79,12 @@ def fetch_goodreads_wishes(user_id: str) -> List[BookIntent]:
     seen: Set[str] = set()
     proxy = Config.HTTP_PROXY
     proxies = {"http": proxy, "https": proxy} if proxy else None
+    had_error = False
 
     # 1. 实时动态流
     updates_url = f"https://www.goodreads.com/user/updates_rss/{user_id}"
     try:
-        resp = requests.get(updates_url, headers=HEADERS, proxies=proxies, timeout=25)
+        resp = requests.get(updates_url, headers=HEADERS, proxies=proxies, timeout=18)
         if resp.status_code == 200:
             feed = feedparser.parse(resp.text)
             for entry in feed.entries:
@@ -92,12 +103,15 @@ def fetch_goodreads_wishes(user_id: str) -> List[BookIntent]:
                         seen.add(book_title.lower())
                         intents.append(BookIntent(title=book_title, author=book_author, source="goodreads"))
     except Exception as e:
-        print(f"[!] Goodreads 实时流拉取异常: {e}")
+        had_error = True
+        _GR_CONSECUTIVE_ERRS += 1
+        if _GR_CONSECUTIVE_ERRS == 1 or _GR_CONSECUTIVE_ERRS % 6 == 0:
+            print(f"[!] Goodreads 实时流拉取超时/受限（已连续 {_GR_CONSECUTIVE_ERRS} 次，将静默重试）: {type(e).__name__}")
 
     # 2. 货架流保底
     shelf_url = f"https://www.goodreads.com/review/list_rss/{user_id}?shelf=to-read"
     try:
-        resp = requests.get(shelf_url, headers=HEADERS, proxies=proxies, timeout=25)
+        resp = requests.get(shelf_url, headers=HEADERS, proxies=proxies, timeout=18)
         if resp.status_code == 200:
             feed = feedparser.parse(resp.text)
             for entry in feed.entries:
@@ -108,7 +122,13 @@ def fetch_goodreads_wishes(user_id: str) -> List[BookIntent]:
                     seen.add(title.lower())
                     intents.append(BookIntent(title=title, author=author, isbn=isbn, source="goodreads"))
     except Exception as e:
-        print(f"[!] Goodreads 货架流拉取异常: {e}")
+        if not had_error:
+            _GR_CONSECUTIVE_ERRS += 1
+            if _GR_CONSECUTIVE_ERRS == 1 or _GR_CONSECUTIVE_ERRS % 6 == 0:
+                print(f"[!] Goodreads 货架流拉取超时/受限（已连续 {_GR_CONSECUTIVE_ERRS} 次）: {type(e).__name__}")
+    else:
+        if not had_error:
+            _GR_CONSECUTIVE_ERRS = 0
 
     return intents
 

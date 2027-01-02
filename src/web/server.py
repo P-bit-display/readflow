@@ -40,8 +40,14 @@ async def handle_get_status(request):
     metrics = Database.get_metrics()
     recent = Database.get_recent_activity(5)
     try:
-        from src.curator import get_classic_queue_summary
+        from src.curator import get_classic_queue_summary, _load_state, _reset_daily_if_needed
         top_queue = get_classic_queue_summary()
+        st = _load_state()
+        _reset_daily_if_needed(st)
+        top_queue["daily_zlib_used"] = st.get("daily_zlib_used", 0)
+        top_queue["daily_zlib_limit"] = int(os.getenv("CURATOR_DAILY_ZLIB_LIMIT", "8"))
+        top_queue["daily_total_ingested"] = st.get("daily_total_ingested", 0)
+        top_queue["last_radar_date"] = st.get("last_radar_date", "")
     except Exception as e:
         top_queue = {"available": False, "error": str(e)}
 
@@ -97,10 +103,13 @@ async def handle_get_config(request):
         "ZLIB_DOMAIN": os.getenv("ZLIB_DOMAIN", "z-library.sk"),
         "ZLIB_BACKUP_DOMAINS": os.getenv("ZLIB_BACKUP_DOMAINS", "z-lib.gs,z-library.do,z-lib.is,singlelogin.re,z-lib.id,1lib.sk"),
         "HTTP_PROXY": os.getenv("HTTP_PROXY", ""),
-        "ENABLE_ANNAS_ARCHIVE": os.getenv("ENABLE_ANNAS_ARCHIVE", "true").lower() == "true",
+        "ENABLE_ANNAS_ARCHIVE": os.getenv("ENABLE_ANNAS_ARCHIVE", "false").lower() == "true",
         "ENABLE_LIBGEN": os.getenv("ENABLE_LIBGEN", "true").lower() == "true",
         "ENABLE_STANDARD_EBOOKS": os.getenv("ENABLE_STANDARD_EBOOKS", "true").lower() == "true",
-        "ENABLE_GUTENBERG": os.getenv("ENABLE_GUTENBERG", "true").lower() == "true"
+        "ENABLE_GUTENBERG": os.getenv("ENABLE_GUTENBERG", "true").lower() == "true",
+        "ENABLE_AUTO_CURATOR": os.getenv("ENABLE_AUTO_CURATOR", "true").lower() == "true",
+        "CURATOR_DAILY_ZLIB_LIMIT": int(os.getenv("CURATOR_DAILY_ZLIB_LIMIT", "8")),
+        "RADAR_DOUBAN_MIN_RATING": float(os.getenv("RADAR_DOUBAN_MIN_RATING", "8.0")),
     })
 
 async def handle_update_config(request):
@@ -164,10 +173,15 @@ async def handle_update_config(request):
             f"ZLIB_DOMAIN={current_env.get('ZLIB_DOMAIN', 'z-library.sk')}",
             f"ZLIB_BACKUP_DOMAINS={current_env.get('ZLIB_BACKUP_DOMAINS', 'z-lib.gs,z-library.do,z-lib.is,singlelogin.re,z-lib.id,1lib.sk')}",
             f"HTTP_PROXY={current_env.get('HTTP_PROXY', '')}",
-            f"ENABLE_ANNAS_ARCHIVE={current_env.get('ENABLE_ANNAS_ARCHIVE', 'true')}",
+            f"ENABLE_ANNAS_ARCHIVE={current_env.get('ENABLE_ANNAS_ARCHIVE', 'false')}",
             f"ENABLE_LIBGEN={current_env.get('ENABLE_LIBGEN', 'true')}",
             f"ENABLE_STANDARD_EBOOKS={current_env.get('ENABLE_STANDARD_EBOOKS', 'true')}",
             f"ENABLE_GUTENBERG={current_env.get('ENABLE_GUTENBERG', 'true')}",
+            "",
+            "# 5. 自动策展与热门新书雷达",
+            f"ENABLE_AUTO_CURATOR={current_env.get('ENABLE_AUTO_CURATOR', 'true')}",
+            f"CURATOR_DAILY_ZLIB_LIMIT={current_env.get('CURATOR_DAILY_ZLIB_LIMIT', '8')}",
+            f"RADAR_DOUBAN_MIN_RATING={current_env.get('RADAR_DOUBAN_MIN_RATING', '8.0')}",
             ""
         ]
 
@@ -186,6 +200,15 @@ async def handle_trigger_sync(request):
         loop = asyncio.get_event_loop()
         loop.run_in_executor(None, ReadFlowEngine.run_cycle)
         return web.json_response({"status": "triggered", "message": "已立即下发同步意图检查任务！"})
+    except Exception as e:
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+async def handle_trigger_curator(request):
+    try:
+        from src.curator import run_daily_curation
+        loop = asyncio.get_event_loop()
+        loop.run_in_executor(None, lambda: run_daily_curation(force_radar=False))
+        return web.json_response({"status": "triggered", "message": "已触发一轮静默策展与专题补库任务！"})
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
@@ -290,6 +313,7 @@ def create_app():
     app.router.add_get("/api/config", handle_get_config)
     app.router.add_post("/api/config", handle_update_config)
     app.router.add_post("/api/sync", handle_trigger_sync)
+    app.router.add_post("/api/curator/run", handle_trigger_curator)
     app.router.add_post("/api/search_book", handle_instant_search)
     app.router.add_post("/api/webhook/intent", handle_webhook_intent)
     app.router.add_get("/api/webhook/intent", handle_webhook_intent)

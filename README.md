@@ -54,16 +54,14 @@ flowchart TD
     subgraph Waterfall["3. 聚合书源瀑布流 (Fulfillment Waterfall Chain)"]
         direction TB
         S0["Priority 0: 群晖 NAS / 本地 Calibre 藏书库<br/>(0ms 远程查重，直接搬运)"]
-        S1["Priority 1: Z-Library<br/>(多镜像备份站点自动故障转移 + 50ms PoW 解算)"]
-        S2["Priority 2: Standard Ebooks<br/>(高品质精排公版经典名著)"]
-        S3["Priority 3: Project Gutenberg (古腾堡)<br/>(世界公版数字图书图书馆)"]
-        S4["Priority 4: Anna's Archive (安娜档案)<br/>(全球多镜像元搜索备用源)"]
-        S5["Priority 5: Library Genesis (Libgen)<br/>(外文原版与学术专著多镜像兜底)"]
+        S1["Priority 1: 合法开放获取与官方教材矩阵 (0 配额)<br/>(ChinaTextbook / OpenStax / LibreTexts / Core Knowledge /<br/>OpenAlex OA / 书格 / 维基文库 / Standard Ebooks / 古腾堡 / IA / arXiv)"]
+        S2["Priority 2: Z-Library<br/>(多镜像自动故障转移 + 50ms PoW + 严格标题/蜜罐过滤)"]
+        S3["Priority 3: Library Genesis (Libgen)<br/>(外文原版与学术专著兜底)"]
     end
 
     subgraph Delivery["4. 终端交付与资产入库 (Quiet Delivery)"]
-        NAS["🏛️ 群晖 NAS / Calibre-Web<br/>自动导入 /05-inbox & 最新推送"]
-        Mail["📬 邮件直推 (RFC 2047 MIME 编码)<br/>直达汉王 / Kindle / 文石 / 常用邮箱"]
+        CW["🏛️ Calibre-Web /upload API 直传<br/>零锁表直入主库 + 自动增量刷新中文硬链接书架"]
+        Mail["📬 邮件直推 (RFC 2047 MIME 编码)<br/>直达汉王 / Kindle / 文石 / 常用邮箱 (策展模式静默不发邮件)"]
     end
 
     D --> E
@@ -77,17 +75,13 @@ flowchart TD
     S0 -- 未命中 --> S1
     S1 -- 未命中 --> S2
     S2 -- 未命中 --> S3
-    S3 -- 未命中 --> S4
-    S4 -- 未命中 --> S5
 
     S0 -- 命中已有原档 --> Delivery
-    S1 -- 成功下载 EPUB --> Delivery
-    S2 -- 成功下载 EPUB --> Delivery
-    S3 -- 成功下载 EPUB --> Delivery
-    S4 -- 成功下载 EPUB --> Delivery
-    S5 -- 成功下载 EPUB --> Delivery
+    S1 -- 成功下载 EPUB/PDF --> Delivery
+    S2 -- 成功下载 EPUB/PDF --> Delivery
+    S3 -- 成功下载 EPUB/PDF --> Delivery
 
-    Delivery --> NAS
+    Delivery --> CW
     Delivery --> Mail
 ```
 
@@ -97,22 +91,22 @@ flowchart TD
 
 - 📱 **6 大意图捕获来源**：
   * 原生适配 **豆瓣想读**、**Goodreads Want-to-Read**、**Bangumi 番组计划**、**自定义图书 RSS 订阅流**（如微信读书书架）、**iOS 快捷指令/Webhook 接口** 以及 **WebUI 即时找书**。
-- 🔄 **Z-Library 多镜像站点故障自动转移**：
-  * 支持配置主域名与备份站点池（`z-lib.gs`、`z-library.do`、`z-lib.is`、`singlelogin.re` 等），主站遭遇限速、超时或 DNS 污染时，毫秒级无缝自动切换备份镜像。
-  * 内置针对新版反爬挑战的纯 Python 快速 SHA-1 PoW 算力解算器（50ms 极速通过）。
-- 📚 **全网 6 级瀑布流检索矩阵**：
-  * 私有 Calibre 库 ➔ Z-Lib (多镜像) ➔ Standard Ebooks ➔ Project Gutenberg ➔ Anna's Archive (多镜像) ➔ Library Genesis (多镜像)。公版名著、畅销通俗、专业冷门专著层层兜底。
-- 📚 **TOP 1000 经典补齐队列（静默滴灌）**：
-  * 按知名度优先级从 `data/classic_queue.json` 低速补齐缺失经典，自动与 Calibre 书库查重，支持豆瓣 Top250、各领域经典以及 OpenStax 免费教材、显示技术、K-12、西西弗精选等专题队列。
-  * 渠道超时/断连等暂时性源故障不会计入失败次数，本轮自动暂停并保留待补；未找到书目按 `TOP_RETRY_AFTER_DAYS` 天退避重试，最多 `TOP_MAX_RETRIES` 轮。
-- 🌐 **合法开放获取书源矩阵**：
-  * 中文公版：**书格**（古籍/善本扫描 PDF，OpenList 只读接口）、**维基文库**（自动合并子页面并自建 EPUB）、**Wikibooks**、**Project Gutenberg 中文**（常见简体书名自动转繁体检索）。
-  * 国际/教材/学术：**Internet Archive**（仅取公开可下载公版文件，带节流与 429 熔断）、**Open Library**、**Open Textbook Library**（取 302 直链 PDF）、**OAPEN**、**DOAB**（OpenSearch Atom + OAI-PMH ORE）、**NCBI Bookshelf**、**arXiv**（学术论文 PDF）。只取可公开下载文件，不绕过登录、DRM 或人机验证。
-  * **ISBN 元数据增强**：用 Open Library / Google Books 按书名+作者补全 ISBN，提升 Z-Library 等渠道的命中率（带磁盘缓存与熔断）。
-  * ManyBooks（需注册登录）、Feedbooks（Cloudflare 403）、CK-12（robots 禁止自动路径）、LibreTexts（异步导出成本高）、国家中小学智慧教育平台（资源 API 403/需登录）当前未启用为自动下载源。
-- 🏛️ **群晖 NAS / Calibre 深度闭环**：
-  * 支持远程 SSH 直查群晖 NAS 上的 `metadata.db`，已有图书直接搬运至推送区，零网络带宽浪费。
-  * 自动将新获取图书移入 Calibre-Web 监控的 `/05-inbox` 目录，全自动完成数字资产入库。
+- 🔄 **Z-Library 多镜像站点故障转移与严格防错配校验**：
+  * 支持主域名与备份站点池（`z-library.sk`、`1lib.sk`、`z-lib.gs`、`z-library.do` 等）智能调度，避开低命中镜像，内置纯 Python 快速 SHA-1 PoW 解算器（50ms 通过）。
+  * 内置**主标题严格校验与蜜罐假卡片过滤器**，剥离括号宣传语与副标题进行精确比对，拦截“借《小王子》作者宣传语误下《夜航》”等模糊错配，同时支持专业书/教材自动放宽下载 PDF 并校验文件幻数（`PK\x03\x04` / `%PDF-`）。
+- 📚 **TOP 1000 经典与专属专题自动策展（静默滴灌 + 热门新书雷达）**：
+  * 内置每日**热门新书雷达**：自动追踪**豆瓣新书速递 / 一周热门（评分 ≥ 8.0）**、**微信读书新书榜 / 飙升榜**与 **Goodreads 热门英文新书**。
+  * 按知名度优先级从 `data/classic_queue.json` 低速补齐缺失经典与专题队列（支持豆瓣 Top 250、西西弗精选、显示技术专著、中美 K-12 教材、作家全集等），纯静默归档不发邮件轰炸，受 `CURATOR_DAILY_ZLIB_LIMIT` 日配额保护。
+  * 渠道超时/断连等暂时性故障不计入失败次数；未找到书目按 `TOP_RETRY_AFTER_DAYS` 天退避重试，最多 `TOP_MAX_RETRIES` 轮。
+- 🌐 **20+ 合法开放获取书源与官方教材矩阵（0 配额限制）**：
+  * **中国 K-12 教材**：`ChinaTextbook`（直连 `TapXWorld/ChinaTextbook` 开源仓库，本地缓存目录树、优先匹配人教/统编版并自动拼合大文件分片 PDF）。
+  * **美国 K-12 / AP / 高校教材**：`OpenStax`（官方免费高清 PDF 直链）、`LibreTexts`（4,200+ 本开放 STEM 教材官方 API）、`Core Knowledge Foundation`（美国 K-8 免费彩印学生读本）、`Open Textbook Library`。
+  * **科技与工程专著**：`OpenAlex OA Books`（聚合 MDPI Books / IntechOpen / SpringerOpen / Zenodo 等开放获取整本 PDF）、`OAPEN`、`DOAB`、`NCBI Bookshelf`、`arXiv`。
+  * **中外公版与古籍**：**书格**（古籍/善本扫描 PDF）、**维基文库**（自动合并子页面并自建 EPUB）、**Wikibooks**、**Standard Ebooks**（校验真实 EPUB 幻数）、**Project Gutenberg**（支持中文简转繁检索）、**Internet Archive**、**Open Library**。
+  * **ISBN 元数据增强**：用 Open Library / Google Books 按书名+作者自动补全 ISBN，提升检索精准度。
+- 🏛️ **群晖 NAS / Calibre-Web 零锁表直传闭环**：
+  * 支持远程 SSH 直查群晖 NAS 上的 `metadata.db`，已有图书零流量复用。
+  * 支持直接对接 **Calibre-Web `/upload` 官方上传接口**（自动提取 CSRF Token，支持 EPUB 与 PDF），由 Calibre-Web 自身写入 `metadata.db`，**0 SQLite 并发锁表风险**，网页端与 OPDS 秒级可见；入库后后台自动触发中文硬链接书架增量刷新（未配置 API 时自动回退至 `/05-inbox` 保底）。
 - 🗂️ **零额外空间中文分类书架（Hardlink Mirror）**：
   * 内置 [`tools/sync_chinese_shelf.py`](tools/sync_chinese_shelf.py) 工具，利用 Linux / 群晖 Btrfs 底层硬链接（`os.link`）瞬间生成纯正中文「作者/书名.epub」目录树（如 `/Books/中文书架/`）。
   * **0 风险**，完全不破坏 Calibre 内部数据库与拼音目录映射；**0 额外磁盘占用**，便于在 Mac 访达（SMB）、手机网盘或群晖 File Station 中直接浏览阅读。
@@ -345,18 +339,27 @@ flowchart TD
 | **`NAS_SSH_HOST`** | 远程群晖 NAS 的 SSH 别名（如免密登录别名） | `nas` | 否 |
 | **`NAS_CALIBRE_ROOT`** | NAS 或本地 Calibre 书库物理根路径 | `/volume1/homes/user/Books/Calibre` | 否 |
 | **`NAS_CALIBRE_DB`** | Calibre `metadata.db` SQLite 数据库路径 | `/volume1/homes/user/Books/Calibre/metadata.db` | 否 |
-| **`NAS_INBOX_DIR`** | Calibre-Web 自动入库监视收件箱 | `/volume1/homes/user/Books/05-inbox` | 否 |
+| **`NAS_INBOX_DIR`** | Calibre-Web 备用收件箱目录（API 未配置或异常时保底落盘） | `/volume1/homes/user/Books/05-inbox` | 否 |
+| **`CALIBRE_WEB_URL`** | Calibre-Web 内网/公网地址（开启 `/upload` 零锁表直传） | `http://192.168.1.100:8083` | 推荐 |
+| **`CALIBRE_WEB_USER`** | Calibre-Web 具有上传权限的登录账号 | `your_username` | 推荐 |
+| **`CALIBRE_WEB_PASS`** | Calibre-Web 登录密码 | `your_password` | 推荐 |
+| **`NAS_SHELF_SYNC_SCRIPT`** | 入库后自动后台增量刷新中文硬链接书架脚本路径 | `/volume1/homes/user/Books/sync_chinese_shelf.py` | 否 |
 | **`ZLIB_EMAIL`** | Z-Library 账号邮箱 | `your_zlib@outlook.com` | 建议 |
 | **`ZLIB_PASSWORD`** | Z-Library 账号密码 | `your_zlib_password` | 建议 |
 | **`ZLIB_DOMAIN`** | Z-Library 可访问的主镜像或第三方镜像 | `z-library.sk` | 否 |
 | **`HTTP_PROXY`** | 本地网络代理（如 Clash / V2Ray） | `http://127.0.0.1:7897` | 否 |
-| **`ENABLE_ANNAS_ARCHIVE`**| 是否启用安娜档案（Anna's Archive）免登备选源 | `true` | 否 |
+| **`ENABLE_ANNAS_ARCHIVE`**| 安娜档案开关（原站点已于 2026 年 12 月停运，默认关闭） | `false` | 否 |
 | **`ENABLE_LIBGEN`** | 是否启用 Library Genesis 学术兜底源 | `true` | 否 |
+| **`ENABLE_AUTO_CURATOR`** | 是否启用每日热门新书雷达与专题/经典静默滴灌 | `true` | 否 |
 | **`CURATOR_DAILY_ZLIB_LIMIT`** | 每日自动策展最多占用的 Z-Library 下载配额 | `8` | 否 |
+| **`RADAR_DOUBAN_MIN_RATING`** | 豆瓣热门新书雷达最低评分门槛 | `8.0` | 否 |
 | **`TOP_MAX_CHECKS_PER_RUN`** | 每轮巡检最多检查的 TOP 待补条目数 | `20` | 否 |
 | **`TOP_TIME_BUDGET_SECONDS`** | 每轮巡检用于 TOP 滴灌的最长时间（秒），超时后顺延到下一轮 | `300` | 否 |
 | **`TOP_RETRY_AFTER_DAYS`** | 未找到书目的退避重试间隔（天） | `7` | 否 |
 | **`TOP_MAX_RETRIES`** | 同一书目最多自动重试轮数，超过后保持 `unavailable` | `3` | 否 |
+| **`ENABLE_CHINA_TEXTBOOK`** | 中国小学/初中/高中开源官方教材（ChinaTextbook）开关 | `true` | 否 |
+| **`ENABLE_LIBRETEXTS` / `ENABLE_CORE_KNOWLEDGE`** | 美国开放教材（LibreTexts / Core Knowledge K-8）开关 | `true` | 否 |
+| **`ENABLE_OPENALEX_OA`** | OpenAlex 开放获取科技专著（MDPI/IntechOpen/Springer）开关 | `true` | 否 |
 | **`ENABLE_SHUGE` / `ENABLE_WIKISOURCE` / `ENABLE_WIKIBOOKS`** | 中文公版书源开关（书格 / 维基文库 / Wikibooks） | `true` | 否 |
 | **`ENABLE_INTERNET_ARCHIVE` / `ENABLE_OPEN_LIBRARY`** | Internet Archive / Open Library 公版书源开关 | `true` | 否 |
 | **`ENABLE_OPEN_TEXTBOOK_LIBRARY` / `ENABLE_OAPEN` / `ENABLE_DOAB`** | 开放教材 / 学术专著书源开关 | `true` | 否 |
@@ -387,6 +390,21 @@ flowchart TD
 
 ### Q4: 下载的书籍大于 25MB 无法通过邮件附件发送怎么办？
 * **A**: ReadFlow 内置大附件防爆熔断保护。一旦体积超过 24MB，程序会自动截断邮件附件投递，避免邮件服务器退信；同时直接将该 EPUB 归档存入群晖 NAS 书库，并向你的邮箱发送一封友好通知，提醒你该书已入库。
+
+---
+
+## 🧪 实用工具与单元测试
+
+### 内置实用脚本 (`tools/`)
+- [`tools/build_top1000_queue.py`](tools/build_top1000_queue.py)：采集豆瓣 Top 250 及 16 大领域高分经典书单，自动与 Calibre `metadata.db` 查重生成待补队列 `data/classic_queue.json`。
+- [`tools/add_specialized_queues.py`](tools/add_specialized_queues.py)：向队列注入 OpenStax 美国官方教材（免配额直链）、显示技术专著、中美 K-12 教材及西西弗精选书单。
+- [`tools/add_authors_and_k8.py`](tools/add_authors_and_k8.py)：注入作家全集补齐清单及 Core Knowledge 美国 K-8 免费读本。
+- [`tools/sync_chinese_shelf.py`](tools/sync_chinese_shelf.py)：零额外磁盘占用、零数据库风险的纯中文硬链接分类书架生成器（`os.link`）。
+
+### 运行核心单元测试
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ---
 

@@ -509,10 +509,13 @@
       <div class="panel" id="top-queue-panel">
         <div class="panel-header">
           <div class="panel-title">
-            <span>📚 TOP 经典补齐队列</span>
+            <span>📚 TOP 经典与专题自动补齐队列</span>
             <span class="badge purple" id="top-queue-badge">--</span>
           </div>
-          <span style="font-size:12px;color:var(--muted);" id="top-queue-updated">--</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:12px;color:var(--muted);" id="top-queue-updated">--</span>
+            <button class="btn" onclick="triggerCuratorRun()">🛰️ 立即策展</button>
+          </div>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;" id="top-queue-stats">
           <span class="badge green">● 已入库 --</span>
@@ -807,6 +810,11 @@
       if (matched_by.includes("Gutenberg")) return `<span class="badge amber">${matched_by}</span>`;
       if (matched_by.includes("Anna")) return `<span class="badge purple">${matched_by}</span>`;
       if (matched_by.includes("Genesis") || matched_by.includes("Libgen")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("ChinaTextbook")) return `<span class="badge green">${matched_by}</span>`;
+      if (matched_by.includes("OpenStax")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("LibreTexts")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("Core Knowledge")) return `<span class="badge green">${matched_by}</span>`;
+      if (matched_by.includes("OpenAlex")) return `<span class="badge purple">${matched_by}</span>`;
       if (matched_by.includes("书格")) return `<span class="badge amber">${matched_by}</span>`;
       if (matched_by.includes("维基文库")) return `<span class="badge green">${matched_by}</span>`;
       if (matched_by.includes("Wikibooks")) return `<span class="badge green">${matched_by}</span>`;
@@ -834,7 +842,8 @@
         <span class="badge green">● 已入库 ${q.ingested}</span>
         <span class="badge amber">◐ 待补 ${q.pending}</span>
         <span class="badge gray">✕ 未找到 ${q.unavailable}</span>
-        <span class="badge blue">总计 ${total}</span>
+        <span class="badge blue">今日 Z-Lib ${q.daily_zlib_used ?? 0}/${q.daily_zlib_limit ?? 8}</span>
+        <span class="badge purple">今日静默入库 ${q.daily_total_ingested ?? 0}</span>
       `;
       const groups = q.groups || [];
       document.getElementById("top-queue-groups").innerHTML = groups.map(g => {
@@ -984,6 +993,9 @@
           document.getElementById("cfg-zlib-ukey").value = (cfg.ZLIB_USER_KEY || "a7835d4e").substring(0, 8) + "****************";
           document.getElementById("cfg-douban").value = "15188***";
           document.getElementById("cfg-goodreads").value = "20576***";
+          document.getElementById("cfg-cw-url").value = "http://192.168.1.100:8083";
+          document.getElementById("cfg-cw-user").value = "reader";
+          document.getElementById("cfg-nas-db").value = "/volume1/homes/reader/Books/00-Calibre/metadata.db";
         }
       } catch (e) {
         showToast("读取配置失败: " + e);
@@ -1029,6 +1041,17 @@
         const res = await fetch("/api/sync", { method: "POST" });
         const out = await res.json();
         showToast(out.message);
+        fetchStatus();
+      } catch (e) {
+        showToast("触发失败: " + e);
+      }
+    }
+
+    async function triggerCuratorRun() {
+      try {
+        const res = await fetch("/api/curator/run", { method: "POST" });
+        const out = await res.json();
+        showToast(out.message || "已触发静默策展");
         fetchStatus();
       } catch (e) {
         showToast("触发失败: " + e);
