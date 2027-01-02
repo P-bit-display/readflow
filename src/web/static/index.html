@@ -505,6 +505,29 @@
 
       <div style="height: 16px;"></div>
 
+      <!-- TOP 1000 Queue Progress -->
+      <div class="panel" id="top-queue-panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>📚 TOP 经典补齐队列</span>
+            <span class="badge purple" id="top-queue-badge">--</span>
+          </div>
+          <span style="font-size:12px;color:var(--muted);" id="top-queue-updated">--</span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;" id="top-queue-stats">
+          <span class="badge green">● 已入库 --</span>
+          <span class="badge amber">◐ 待补 --</span>
+          <span class="badge gray">✕ 未找到 --</span>
+        </div>
+        <div style="height:8px;border-radius:4px;background:rgba(255,255,255,0.08);overflow:hidden;">
+          <div id="top-queue-bar" style="height:100%;width:0%;background:var(--green);transition:width 0.4s ease;"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;" id="top-queue-groups"></div>
+        <div style="font-size:12px;color:var(--muted);" id="top-queue-hint">--</div>
+      </div>
+
+      <div style="height: 16px;"></div>
+
       <!-- Recent Delivered Table Preview -->
       <div class="panel">
         <div class="panel-header">
@@ -766,7 +789,10 @@
       if (source === 'display_tech') return `<span class="badge blue">显示技术</span>`;
       if (source === 'us_textbook') return `<span class="badge blue">美国K12教材</span>`;
       if (source === 'cn_textbook') return `<span class="badge green">中国K12教材</span>`;
+      if (source === 'author_maboyong') return `<span class="badge amber">马伯庸全集</span>`;
+      if (source === 'author_shenshixi') return `<span class="badge green">沈石溪全集</span>`;
       if (source === 'radar_douban') return `<span class="badge green">豆瓣热门新书</span>`;
+      if (source === 'radar_weread') return `<span class="badge blue">微信读书热榜</span>`;
       if (source === 'radar_goodreads') return `<span class="badge blue">GR热门新书</span>`;
       return `<span class="badge amber">手动找书</span>`;
     }
@@ -781,7 +807,46 @@
       if (matched_by.includes("Gutenberg")) return `<span class="badge amber">${matched_by}</span>`;
       if (matched_by.includes("Anna")) return `<span class="badge purple">${matched_by}</span>`;
       if (matched_by.includes("Genesis") || matched_by.includes("Libgen")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("书格")) return `<span class="badge amber">${matched_by}</span>`;
+      if (matched_by.includes("维基文库")) return `<span class="badge green">${matched_by}</span>`;
+      if (matched_by.includes("Wikibooks")) return `<span class="badge green">${matched_by}</span>`;
+      if (matched_by.includes("Open Textbook Library")) return `<span class="badge amber">${matched_by}</span>`;
+      if (matched_by.includes("Internet Archive")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("Open Library")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("OAPEN")) return `<span class="badge purple">${matched_by}</span>`;
+      if (matched_by.includes("DOAB")) return `<span class="badge purple">${matched_by}</span>`;
+      if (matched_by.includes("NCBI Bookshelf")) return `<span class="badge blue">${matched_by}</span>`;
+      if (matched_by.includes("arXiv")) return `<span class="badge gray">${matched_by}</span>`;
       return `<span class="badge purple">${matched_by}</span>`;
+    }
+
+    function renderTopQueue(q) {
+      if (!q || !q.available) {
+        document.getElementById("top-queue-badge").innerText = "未生成";
+        document.getElementById("top-queue-hint").innerText = "尚未生成 classic_queue.json 队列文件。";
+        return;
+      }
+      const total = q.queue_total || 0;
+      const pct = total > 0 ? (q.ingested / total) * 100 : 0;
+      document.getElementById("top-queue-badge").innerText = `${q.completion_percent || 0}% 已完成`;
+      document.getElementById("top-queue-bar").style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
+      document.getElementById("top-queue-stats").innerHTML = `
+        <span class="badge green">● 已入库 ${q.ingested}</span>
+        <span class="badge amber">◐ 待补 ${q.pending}</span>
+        <span class="badge gray">✕ 未找到 ${q.unavailable}</span>
+        <span class="badge blue">总计 ${total}</span>
+      `;
+      const groups = q.groups || [];
+      document.getElementById("top-queue-groups").innerHTML = groups.map(g => {
+        const cls = g.pending > 0 ? 'amber' : (g.ingested > 0 ? 'green' : 'gray');
+        return `<span class="badge ${cls}" title="待补 ${g.pending} / 已入库 ${g.ingested} / 未找到 ${g.unavailable}">${g.label} ${g.ingested}/${g.total}</span>`;
+      }).join("");
+      const updated = q.updated_at ? new Date(q.updated_at * 1000).toLocaleString() : "--";
+      document.getElementById("top-queue-updated").innerText = `队列更新: ${updated}`;
+      let hint = `精选 ${q.total_curated ?? '--'} 本 · 书库已有 ${q.already_owned ?? '--'} 本 · 退避重试 ${q.retry_after_days} 天（最多 ${q.max_retries} 轮）`;
+      if (q.next_retry_date) hint += ` · 下一次重试: ${q.next_retry_date}`;
+      if (q.pending === 0) hint += " · 当前无待补项";
+      document.getElementById("top-queue-hint").innerText = hint;
     }
 
     async function fetchStatus() {
@@ -794,6 +859,7 @@
         document.getElementById("val-calibre").innerText = data.metrics.calibre_total.toLocaleString();
         document.getElementById("val-zlib-cnt").innerText = data.metrics.zlib_hits || 0;
         document.getElementById("val-calibre-cnt").innerText = data.metrics.calibre_hits || 0;
+        renderTopQueue(data.top_queue);
         
         const mins = Math.floor(data.daemon.uptime_seconds / 60);
         const hrs = Math.floor(mins / 60);

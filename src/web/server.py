@@ -39,6 +39,11 @@ async def handle_get_status(request):
     state = SystemState.to_dict()
     metrics = Database.get_metrics()
     recent = Database.get_recent_activity(5)
+    try:
+        from src.curator import get_classic_queue_summary
+        top_queue = get_classic_queue_summary()
+    except Exception as e:
+        top_queue = {"available": False, "error": str(e)}
 
     return web.json_response({
         "daemon": {
@@ -56,6 +61,7 @@ async def handle_get_status(request):
             "zlib_hits": metrics["zlib_hits"],
             "calibre_hits": metrics["calibre_hits"]
         },
+        "top_queue": top_queue,
         "recent_activity": recent
     })
 

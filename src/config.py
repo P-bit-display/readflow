@@ -47,7 +47,8 @@ class Config:
         ).split(",") if d.strip()
     ]
     HTTP_PROXY = os.getenv("HTTP_PROXY") or os.getenv("http_proxy") or ""
-    ENABLE_ANNAS_ARCHIVE = os.getenv("ENABLE_ANNAS_ARCHIVE", "true").lower() == "true"
+    # Anna's Archive 已于 2026-12-16 正式关停，默认关闭避免无谓超时
+    ENABLE_ANNAS_ARCHIVE = os.getenv("ENABLE_ANNAS_ARCHIVE", "false").lower() == "true"
     ENABLE_LIBGEN = os.getenv("ENABLE_LIBGEN", "true").lower() == "true"
     ENABLE_STANDARD_EBOOKS = os.getenv("ENABLE_STANDARD_EBOOKS", "true").lower() == "true"
     ENABLE_GUTENBERG = os.getenv("ENABLE_GUTENBERG", "true").lower() == "true"

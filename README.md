@@ -102,6 +102,14 @@ flowchart TD
   * 内置针对新版反爬挑战的纯 Python 快速 SHA-1 PoW 算力解算器（50ms 极速通过）。
 - 📚 **全网 6 级瀑布流检索矩阵**：
   * 私有 Calibre 库 ➔ Z-Lib (多镜像) ➔ Standard Ebooks ➔ Project Gutenberg ➔ Anna's Archive (多镜像) ➔ Library Genesis (多镜像)。公版名著、畅销通俗、专业冷门专著层层兜底。
+- 📚 **TOP 1000 经典补齐队列（静默滴灌）**：
+  * 按知名度优先级从 `data/classic_queue.json` 低速补齐缺失经典，自动与 Calibre 书库查重，支持豆瓣 Top250、各领域经典以及 OpenStax 免费教材、显示技术、K-12、西西弗精选等专题队列。
+  * 渠道超时/断连等暂时性源故障不会计入失败次数，本轮自动暂停并保留待补；未找到书目按 `TOP_RETRY_AFTER_DAYS` 天退避重试，最多 `TOP_MAX_RETRIES` 轮。
+- 🌐 **合法开放获取书源矩阵**：
+  * 中文公版：**书格**（古籍/善本扫描 PDF，OpenList 只读接口）、**维基文库**（自动合并子页面并自建 EPUB）、**Wikibooks**、**Project Gutenberg 中文**（常见简体书名自动转繁体检索）。
+  * 国际/教材/学术：**Internet Archive**（仅取公开可下载公版文件，带节流与 429 熔断）、**Open Library**、**Open Textbook Library**（取 302 直链 PDF）、**OAPEN**、**DOAB**（OpenSearch Atom + OAI-PMH ORE）、**NCBI Bookshelf**、**arXiv**（学术论文 PDF）。只取可公开下载文件，不绕过登录、DRM 或人机验证。
+  * **ISBN 元数据增强**：用 Open Library / Google Books 按书名+作者补全 ISBN，提升 Z-Library 等渠道的命中率（带磁盘缓存与熔断）。
+  * ManyBooks（需注册登录）、Feedbooks（Cloudflare 403）、CK-12（robots 禁止自动路径）、LibreTexts（异步导出成本高）、国家中小学智慧教育平台（资源 API 403/需登录）当前未启用为自动下载源。
 - 🏛️ **群晖 NAS / Calibre 深度闭环**：
   * 支持远程 SSH 直查群晖 NAS 上的 `metadata.db`，已有图书直接搬运至推送区，零网络带宽浪费。
   * 自动将新获取图书移入 Calibre-Web 监控的 `/05-inbox` 目录，全自动完成数字资产入库。
@@ -113,7 +121,7 @@ flowchart TD
 - 📦 **大附件智能防爆降级**：
   * 单本图书体积超过 25MB 时，自动截断避免邮件退信，图书安全归入 NAS 书库并向设备发送纯文本提醒。
 - 🖥️ **Apple 风格极简 Web 控制中心（WebUI）**：
-  * **Bento Grid 仪表盘**：实时查看守护状态、即时任务步骤与呼吸灯、藏书量全景统计。
+  * **Bento Grid 仪表盘**：实时查看守护状态、即时任务步骤与呼吸灯、藏书量全景统计，以及 TOP 经典补齐队列的已入库 / 待补 / 未找到进度与分组明细。
   * **图书账本**：全量历史检索，支持快捷键 `/` 瞬时过滤。
   * **即时找书**：临时想看无需去豆瓣打标记，在网页直接搜书直达。
   * **配置中心**：全字段可视化热更新，采用原子写入保障配置安全。
@@ -344,6 +352,23 @@ flowchart TD
 | **`HTTP_PROXY`** | 本地网络代理（如 Clash / V2Ray） | `http://127.0.0.1:7897` | 否 |
 | **`ENABLE_ANNAS_ARCHIVE`**| 是否启用安娜档案（Anna's Archive）免登备选源 | `true` | 否 |
 | **`ENABLE_LIBGEN`** | 是否启用 Library Genesis 学术兜底源 | `true` | 否 |
+| **`CURATOR_DAILY_ZLIB_LIMIT`** | 每日自动策展最多占用的 Z-Library 下载配额 | `8` | 否 |
+| **`TOP_MAX_CHECKS_PER_RUN`** | 每轮巡检最多检查的 TOP 待补条目数 | `20` | 否 |
+| **`TOP_TIME_BUDGET_SECONDS`** | 每轮巡检用于 TOP 滴灌的最长时间（秒），超时后顺延到下一轮 | `300` | 否 |
+| **`TOP_RETRY_AFTER_DAYS`** | 未找到书目的退避重试间隔（天） | `7` | 否 |
+| **`TOP_MAX_RETRIES`** | 同一书目最多自动重试轮数，超过后保持 `unavailable` | `3` | 否 |
+| **`ENABLE_SHUGE` / `ENABLE_WIKISOURCE` / `ENABLE_WIKIBOOKS`** | 中文公版书源开关（书格 / 维基文库 / Wikibooks） | `true` | 否 |
+| **`ENABLE_INTERNET_ARCHIVE` / `ENABLE_OPEN_LIBRARY`** | Internet Archive / Open Library 公版书源开关 | `true` | 否 |
+| **`ENABLE_OPEN_TEXTBOOK_LIBRARY` / `ENABLE_OAPEN` / `ENABLE_DOAB`** | 开放教材 / 学术专著书源开关 | `true` | 否 |
+| **`ENABLE_NCBI_BOOKSHELF` / `ENABLE_ARXIV`** | NCBI Bookshelf 图书与 arXiv 论文源开关 | `true` | 否 |
+| **`ENABLE_METADATA_ENRICH`** | 用 Open Library / Google Books 补全 ISBN | `true` | 否 |
+| **`GOOGLE_BOOKS_API_KEY`** | Google Books API key（可选，避免匿名配额 429） | 空 | 否 |
+| **`SHUGE_MAX_DOWNLOAD_MB`** | 书格扫描 PDF 单文件体积上限（MB），超过则跳过 | `300` | 否 |
+| **`OPEN_SOURCE_MAX_DOWNLOAD_MB`** | 其它开放书源下载体积上限（MB） | `200` | 否 |
+| **`WIKI_MAX_SUBPAGES`** | 维基文库 / Wikibooks 每本书最多合并的子页面数 | `130` | 否 |
+| **`WIKI_REQUEST_INTERVAL`** | 维基媒体请求间隔（秒） | `1.0` | 否 |
+| **`INTERNET_ARCHIVE_MIN_INTERVAL`** | Internet Archive 请求间隔（秒） | `3.5` | 否 |
+| **`INTERNET_ARCHIVE_COOLDOWN_SECONDS`** | Internet Archive 遇 429 熔断冷却时间（秒） | `900` | 否 |
 
 ---
 

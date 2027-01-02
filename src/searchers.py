@@ -11,10 +11,76 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests as cffi_requests
 from src.config import Config
 from src.models import BookIntent
+from src.http_utils import (
+    download_book_file,
+    has_cjk,
+    http_get,
+    normalize_text,
+    title_matches,
+    title_similarity,
+)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
+
+# Gutenberg 中文目录以繁体标题为主，常见简体书名用静态映射转换后搜索
+_SIMPLIFIED_TO_TRADITIONAL_TITLES = {
+    "红楼梦": "紅樓夢", "三国演义": "三國志演義", "三国志演义": "三國志演義",
+    "西游记": "西遊記", "水浒传": "水滸傳", "聊斋志异": "聊齋志異", "论语": "論語",
+    "道德经": "道德經", "呐喊": "吶喊", "山海经": "山海經", "史记": "史記",
+    "孙子兵法": "孫子兵法", "庄子": "莊子", "诗经": "詩經", "楚辞": "楚辭",
+    "世说新语": "世說新語", "搜神记": "搜神記", "镜花缘": "鏡花緣", "儒林外史": "儒林外史",
+    "老残游记": "老殘遊記", "官场现形记": "官場現形記", "二十年目睹之怪现状": "二十年目睹之怪現狀",
+    "西厢记": "西廂記", "牡丹亭": "牡丹亭", "桃花扇": "桃花扇", "长生殿": "長生殿",
+    "三字经": "三字經", "千字文": "千字文", "百家姓": "百家姓", "唐诗三百首": "唐詩三百首",
+    "宋词三百首": "宋詞三百首", "古文观止": "古文觀止", "东周列国志": "東周列國志",
+    "封神演义": "封神演義", "隋唐演义": "隋唐演義", "说岳全传": "說岳全傳",
+    "七侠五义": "七俠五義", "儿女英雄传": "兒女英雄傳", "济公全传": "濟公全傳",
+    "水浒后传": "水滸後傳", "补红楼梦": "補紅樓夢", "故事新编": "故事新編",
+}
+
+
+def _to_traditional_title(title: str) -> str:
+    return _SIMPLIFIED_TO_TRADITIONAL_TITLES.get((title or "").strip(), "")
+
+# ========================================================
+# 0. 检索渠道健康状态（供策展器区分“真未命中”与“源故障”）
+# ========================================================
+class SearchHealth:
+    """记录最近一次多源检索中各渠道的健康状态。
+
+    curator 在一次归档尝试前调用 reset()，失败后通过 is_degraded() 判断是否
+    存在超时/断连等暂时性源故障，避免把源故障误记成“书不存在”。
+    只有渠道正常响应但没有命中（ok）才算一次有效失败。
+    """
+
+    status: Dict[str, str] = {}
+    # 只有这些渠道的故障才说明“可能漏掉了本来存在的书”，需要暂停队列；
+    # Anna's Archive / Libgen 为可选兜底源，在本机网络常不可达，不阻塞主队列。
+    GATING_SOURCES = {"zlib", "calibre_web"}
+
+    @classmethod
+    def reset(cls):
+        cls.status = {}
+
+    @classmethod
+    def record(cls, source: str, state: str):
+        cls.status[source] = state
+
+    @classmethod
+    def is_degraded(cls) -> bool:
+        return any(
+            state == "error" and source in cls.GATING_SOURCES
+            for source, state in cls.status.items()
+        )
+
+    @classmethod
+    def degraded_sources(cls) -> list:
+        return sorted(
+            s for s, st in cls.status.items()
+            if st == "error" and s in cls.GATING_SOURCES
+        )
 
 # ========================================================
 # 1. Calibre 本地/NAS 藏书库检索
@@ -100,10 +166,13 @@ class ZLibEngine:
     @classmethod
     def get_domains(cls) -> List[str]:
         domains = []
-        if cls.active_domain:
+        # 优先主站与高命中镜像（避免单次超时后长期粘滞在低命中率的 z-lib.is）
+        preferred = [Config.ZLIB_DOMAIN, "1lib.sk", "z-library.sk"]
+        if cls.active_domain and cls.active_domain not in ("z-lib.is", "singlelogin.re"):
             domains.append(cls.active_domain)
-        if Config.ZLIB_DOMAIN and Config.ZLIB_DOMAIN not in domains:
-            domains.append(Config.ZLIB_DOMAIN)
+        for d in preferred:
+            if d and d not in domains:
+                domains.append(d)
         for d in Config.ZLIB_BACKUP_DOMAINS:
             if d and d not in domains:
                 domains.append(d)
@@ -235,6 +304,7 @@ def _select_best_zlib_card(cards, intent: BookIntent, allowed_exts: tuple = ("ep
 def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
     """通过 Z-Library 检索并校验下载 EPUB（专业书/教材支持放宽至 PDF，支持多备份站点自动切换）"""
     if not Config.ZLIB_USER_ID or not Config.ZLIB_USER_KEY:
+        SearchHealth.record("zlib", "disabled")
         return None
 
     queries = [intent.isbn] if intent.isbn else []
@@ -249,6 +319,8 @@ def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
     allowed_exts = ("epub", "pdf") if allow_pdf else ("epub",)
 
     domains = ZLibEngine.get_domains()
+    reachable = False
+    download_failed = False
     for domain_name in domains:
         domain = f"https://{domain_name}"
         selected_card = None
@@ -261,6 +333,7 @@ def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
                 resp = ZLibEngine._get_page(search_url)
                 if resp and resp.status_code == 200:
                     domain_ok = True
+                    reachable = True
                     ZLibEngine.active_domain = domain_name
                     soup = BeautifulSoup(resp.text, "html.parser")
                     cards = soup.select("z-bookcard")
@@ -270,7 +343,7 @@ def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
                         matched_t = title_el.get_text(strip=True) if title_el else selected_card.get("href")
                         print(f"[+] [Z-Lib ({domain_name})] 精准命中: {matched_t} ({selected_card.get('extension', 'epub')})")
                         break
-                elif not resp or resp.status_code in (403, 502, 503, 504):
+                elif not resp or resp.status_code in (403, 429, 502, 503, 504):
                     code = resp.status_code if resp else "TIMEOUT"
                     print(f"[!] [Z-Lib] 站点 {domain_name} 响应异常 ({code})，切换至备份站点...")
                     domain_failed = True
@@ -295,11 +368,13 @@ def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
         detail_url = f"{domain}{selected_href}"
         detail_resp = ZLibEngine._get_page(detail_url)
         if not detail_resp or detail_resp.status_code != 200:
+            download_failed = True
             continue
 
         soup = BeautifulSoup(detail_resp.text, "html.parser")
         dl_btn = soup.select_one("a.addDownloadedBook") or soup.select_one('a[href*="/dl/"]')
         if not dl_btn:
+            download_failed = True
             continue
 
         dl_path = dl_btn.get("href")
@@ -317,6 +392,7 @@ def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
                 timeout=(45, 240)
             )
             if r.status_code != 200 or not r.content:
+                download_failed = True
                 continue
             valid_magic = r.content.startswith(b"%PDF-") if selected_ext == "pdf" else r.content.startswith(b"PK\x03\x04")
             if not valid_magic:
@@ -329,13 +405,23 @@ def search_zlib(intent: BookIntent, allow_pdf: bool = False) -> Optional[str]:
                     local_file.unlink()
                 part_file.rename(local_file)
                 print(f"[+] [Z-Lib ({domain_name})] 下载成功并落盘: {local_file}")
+                SearchHealth.record("zlib", "ok")
                 return str(local_file)
         except Exception as e:
             print(f"[!] [Z-Lib ({domain_name})] 下载中断: {e}")
             if part_file.exists():
                 part_file.unlink()
+            download_failed = True
             continue
 
+    if not reachable:
+        # 所有镜像都无法打开检索页：属于源故障，不计入书的失败次数
+        SearchHealth.record("zlib", "error")
+    elif download_failed:
+        # 检索页可达但某本命中后下载失败：单本问题，不暂停整条队列
+        SearchHealth.record("zlib", "download_failed")
+    else:
+        SearchHealth.record("zlib", "ok")
     return None
 
 # ========================================================
@@ -392,44 +478,61 @@ def search_gutenberg(intent: BookIntent) -> Optional[str]:
         return None
 
     q = intent.base_title or intent.clean_title
-    if not any(ord(c) < 128 for c in q):
+    if not q.strip():
         return None
 
-    proxy = Config.HTTP_PROXY
-    proxies = {"http": proxy, "https": proxy} if proxy else None
-    search_url = f"https://www.gutenberg.org/ebooks/search/?query={requests.utils.quote(q)}"
-
+    queries = [q]
+    if has_cjk(q):
+        trad = _to_traditional_title(q)
+        if trad and trad != q:
+            queries.append(trad)
     print(f"[*] [Project Gutenberg] 正在检索: {q} ...")
     try:
-        resp = requests.get(search_url, headers=HEADERS, proxies=proxies, timeout=15)
-        if resp.status_code == 200:
+        candidates = []
+        for query in queries:
+            resp = http_get(
+                "https://www.gutenberg.org/ebooks/search/",
+                params={"query": query},
+                timeout=20,
+                retries=1,
+            )
+            if not resp or resp.status_code != 200:
+                continue
             soup = BeautifulSoup(resp.text, "html.parser")
-            first_book = soup.select_one("li.booklink a.link")
-            if first_book and first_book.get("href"):
-                m = re.search(r"/ebooks/(\d+)", first_book["href"])
-                if m:
-                    book_id = m.group(1)
-                    for ext in [f"{book_id}.epub3.images", f"{book_id}.epub.images", f"{book_id}.epub.noimages"]:
-                        dl_url = f"https://www.gutenberg.org/ebooks/{ext}"
-                        try:
-                            target_file = Config.CACHE_DIR / f"{intent.clean_title}.epub"
-                            with requests.get(dl_url, headers=HEADERS, proxies=proxies, timeout=60, stream=True, allow_redirects=True) as r:
-                                if r.status_code == 200:
-                                    first = True
-                                    with open(target_file, "wb") as f:
-                                        for c in r.iter_content(32768):
-                                            if first:
-                                                first = False
-                                                if not c.startswith(b"PK\x03\x04"):
-                                                    break
-                                            f.write(c)
-                                    if target_file.exists() and target_file.stat().st_size > 1024:
-                                        print(f"[+] [Project Gutenberg] 下载成功: {target_file}")
-                                        return str(target_file)
-                        except Exception:
-                            continue
-    except Exception:
-        pass
+            for li in soup.select("li.booklink"):
+                a = li.select_one("a.link")
+                if not a or not a.get("href"):
+                    continue
+                m = re.search(r"/ebooks/(\d+)", a["href"])
+                if not m:
+                    continue
+                title_el = li.select_one(".title")
+                cand_title = title_el.get_text(" ", strip=True) if title_el else a.get_text(" ", strip=True)
+                title_clean = re.sub(
+                    r"\s*\((?:Chinese|English|French|German|Spanish|Italian|Portuguese|Dutch|Finnish|Latin)\)\s*$",
+                    "", cand_title,
+                ).strip()
+                score = title_similarity(query, title_clean)
+                if has_cjk(query) and len(normalize_text(title_clean)) == len(normalize_text(query)):
+                    # 繁体/简体字形不同，长度一致时放宽匹配
+                    score = max(score, 0.8)
+                if score < 0.7:
+                    continue
+                candidates.append((score, int(m.group(1)), title_clean))
+            if candidates:
+                break
+        candidates.sort(key=lambda x: -x[0])
+        for score, book_id, cand_title in candidates[:3]:
+            for ext in (f"{book_id}.epub3.images", f"{book_id}.epub.images", f"{book_id}.epub.noimages"):
+                dl_url = f"https://www.gutenberg.org/ebooks/{ext}"
+                path = download_book_file(
+                    dl_url, base_name=intent.clean_title, allowed_exts=("epub",), timeout=(15, 90)
+                )
+                if path:
+                    print(f"[+] [Project Gutenberg] 下载成功: {path}")
+                    return path
+    except Exception as e:
+        print(f"[!] [Project Gutenberg] 检索异常: {e}")
     return None
 
 # ========================================================
@@ -437,12 +540,15 @@ def search_gutenberg(intent: BookIntent) -> Optional[str]:
 # ========================================================
 def search_annas(intent: BookIntent) -> Optional[str]:
     if not Config.ENABLE_ANNAS_ARCHIVE:
+        SearchHealth.record("annas", "disabled")
         return None
 
     proxy = Config.HTTP_PROXY
     proxies = {"http": proxy, "https": proxy} if proxy else None
     query = intent.isbn or intent.clean_title
     mirrors = ["https://annas-archive.org", "https://annas-archive.li", "https://annas-archive.se", "https://annas-archive.pm"]
+    reachable = False
+    download_failed = False
 
     for base_url in mirrors:
         search_url = f"{base_url}/search?q={requests.utils.quote(query)}&ext=epub"
@@ -450,6 +556,7 @@ def search_annas(intent: BookIntent) -> Optional[str]:
         try:
             resp = requests.get(search_url, headers=HEADERS, proxies=proxies, timeout=15)
             if resp.status_code == 200:
+                reachable = True
                 soup = BeautifulSoup(resp.text, "html.parser")
                 links = soup.select("a[href^='/md5/']")
                 if links:
@@ -474,9 +581,15 @@ def search_annas(intent: BookIntent) -> Optional[str]:
                                             f.write(c)
                                     if target_file.exists() and target_file.stat().st_size > 1024:
                                         print(f"[+] [Anna's Archive] 下载成功: {target_file}")
+                                        SearchHealth.record("annas", "ok")
                                         return str(target_file)
+                                download_failed = True
+                    else:
+                        download_failed = True
         except Exception:
+            download_failed = True
             continue
+    SearchHealth.record("annas", "ok" if (reachable and not download_failed) else "error")
     return None
 
 # ========================================================
@@ -484,12 +597,15 @@ def search_annas(intent: BookIntent) -> Optional[str]:
 # ========================================================
 def search_libgen(intent: BookIntent) -> Optional[str]:
     if not Config.ENABLE_LIBGEN:
+        SearchHealth.record("libgen", "disabled")
         return None
 
     proxy = Config.HTTP_PROXY
     proxies = {"http": proxy, "https": proxy} if proxy else None
     query = intent.isbn or intent.clean_title
     mirrors = ["https://libgen.is", "https://libgen.rs", "https://libgen.st", "https://libgen.li"]
+    reachable = False
+    download_failed = False
 
     print(f"[*] [Libgen] 正在检索: {query} ...")
     for mirror in mirrors:
@@ -497,6 +613,7 @@ def search_libgen(intent: BookIntent) -> Optional[str]:
             url = f"{mirror}/search.php?req={requests.utils.quote(query)}&res=25&column=def"
             resp = requests.get(url, headers=HEADERS, proxies=proxies, timeout=12)
             if resp.status_code == 200:
+                reachable = True
                 soup = BeautifulSoup(resp.text, "html.parser")
                 table = soup.find("table", {"class": "c"})
                 if table:
@@ -517,9 +634,15 @@ def search_libgen(intent: BookIntent) -> Optional[str]:
                                                     f.write(c)
                                         if target_file.exists() and target_file.stat().st_size > 1024:
                                             print(f"[+] [Libgen] 下载成功: {target_file}")
+                                            SearchHealth.record("libgen", "ok")
                                             return str(target_file)
+                                        download_failed = True
+                                else:
+                                    download_failed = True
         except Exception:
+            download_failed = True
             continue
+    SearchHealth.record("libgen", "ok" if (reachable and not download_failed) else "error")
     return None
 
 # ========================================================
@@ -535,6 +658,13 @@ def cascade_search(intent: BookIntent) -> Tuple[Optional[str], Optional[str]]:
     Priority 4: Anna's Archive (安娜档案多镜像聚合)
     Priority 5: Library Genesis (创世纪学术外文图书馆)
     """
+    # 元数据增强：补全 ISBN（失败不阻塞）
+    try:
+        from src.metadata import enrich_isbn
+        enrich_isbn(intent)
+    except Exception:
+        pass
+
     # 0. Calibre 私有库查重
     if res := search_calibre(intent):
         return res, "Calibre Library"
@@ -552,11 +682,20 @@ def cascade_search(intent: BookIntent) -> Tuple[Optional[str], Optional[str]]:
     if res := search_gutenberg(intent):
         return res, "Project Gutenberg"
 
-    # 4. Anna's Archive
+    # 4. 开放获取书源（维基文库/Wikibooks/书格/Internet Archive/Open Library/开放教材等）
+    try:
+        from src.open_sources import search_open_sources
+        res, source_label = search_open_sources(intent)
+        if res:
+            return res, source_label or "Open Sources"
+    except Exception as e:
+        print(f"[!] [Open Sources] 检索异常: {e}")
+
+    # 5. Anna's Archive
     if res := search_annas(intent):
         return res, "Anna's Archive"
 
-    # 5. Libgen
+    # 6. Libgen
     if res := search_libgen(intent):
         return res, "Library Genesis"
 

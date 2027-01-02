@@ -135,9 +135,52 @@ def fetch_goodreads_hot_new_books(limit: int = 15) -> List[BookIntent]:
     return intents
 
 
+def fetch_weread_hot_new_books(limit: int = 15) -> List[BookIntent]:
+    """抓取微信读书飙升榜与新书榜（捕捉中文热门新书最敏捷）"""
+    intents: List[BookIntent] = []
+    seen: Set[str] = set()
+    sess = requests.Session()
+    sess.trust_env = False  # 国内直连微信读书
+
+    urls = [
+        "https://weread.qq.com/web/category/newbook",
+        "https://weread.qq.com/web/category/rising",
+    ]
+    for url in urls:
+        if len(intents) >= limit:
+            break
+        try:
+            r = sess.get(url, headers=HEADERS, timeout=12)
+            if r.status_code != 200:
+                continue
+            soup = BeautifulSoup(r.text, "html.parser")
+            for item in soup.select(".wr_bookList_item"):
+                t_el = item.select_one(".wr_bookList_item_title")
+                a_el = item.select_one(".wr_bookList_item_author")
+                if not t_el:
+                    continue
+                raw_title = t_el.get_text(strip=True)
+                # 剔除期刊与纯影视宣传副标题括号
+                if re.search(r"20\d\d年第\d+期|合订本", raw_title):
+                    continue
+                title = re.sub(r"（[^）]*(?:影视原著|主演|全\d+册)[^）]*）", "", raw_title).strip()
+                author = a_el.get_text(strip=True) if a_el else None
+                key = title.lower()
+                if title and len(title) > 1 and key not in seen:
+                    seen.add(key)
+                    intents.append(BookIntent(title=title, author=author, source="radar_weread"))
+                    if len(intents) >= limit:
+                        break
+        except Exception as e:
+            print(f"[!] 微信读书热榜拉取异常 ({url}): {e}")
+
+    return intents
+
+
 def fetch_all_hot_new_books(min_douban_rating: float = 8.0) -> List[BookIntent]:
-    """聚合所有热门新书雷达源"""
+    """聚合所有热门新书雷达源（豆瓣高分新书 + 微信读书新书/飙升榜 + Goodreads 热门英文新书）"""
     books = []
     books.extend(fetch_douban_hot_new_books(min_rating=min_douban_rating))
+    books.extend(fetch_weread_hot_new_books(limit=15))
     books.extend(fetch_goodreads_hot_new_books(limit=12))
     return books
