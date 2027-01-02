@@ -127,6 +127,15 @@ def _upload_to_calibre_web(epub_path: str, book_title: str) -> bool:
         sess = requests.Session()
         # 内网访问 Calibre-Web 不走代理
         sess.trust_env = False
+        verify_env = os.getenv("CALIBRE_WEB_VERIFY_SSL", "").strip().lower()
+        if verify_env in ("0", "false", "no"):
+            sess.verify = False
+        elif verify_env in ("1", "true", "yes"):
+            sess.verify = True
+        elif base_url.startswith("https://") and re.match(r"^https://(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|localhost)", base_url):
+            sess.verify = False
+        if not sess.verify:
+            requests.packages.urllib3.disable_warnings()
         headers = {
             "User-Agent": "ReadFlow/1.0 (+https://github.com/P-bit-display/readflow)"
         }
